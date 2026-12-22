@@ -1,6 +1,6 @@
 import type { ExplosionSystem } from "../effects/Explosions";
 import type { PopulateContext } from "../environments/Environment";
-import type { CourseSpec } from "../environments/Outdoor";
+import type { DemolitionSite } from "../environments/Outdoor";
 import { verticalHalfExtent } from "../fluids/WaterVolumes";
 import type { ObjectFactory, SandboxObject } from "../objects/ObjectFactory";
 import { FAILED, type ChallengeState, type Goal, type Outcome, type Vehicles } from "./Goal";
@@ -26,7 +26,7 @@ export class DemolitionGoal implements Goal {
 
   /** `leftovers`: what the previous run built, cleared away wherever it landed. */
   constructor(
-    private readonly site: CourseSpec["demolition"],
+    private readonly site: DemolitionSite,
     ctx: PopulateContext,
     private readonly factory: ObjectFactory,
     private readonly vehicles: Vehicles,

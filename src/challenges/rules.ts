@@ -18,6 +18,20 @@ export const RULES = {
     /** Time left to come down after the last charge. */
     grace: 8,
   },
+  /** Buildings to bring down. */
+  job: {
+    /** How long it must lie low and still. */
+    hold: 1,
+    /** Time left to come down after the last charge: the load may take seconds to find the next weak spot. */
+    grace: 20,
+    /** After that, it still stands once nothing has moved for this long. */
+    settle: 3,
+    /** Pieces faster than this (m/s) are on the move, and the building with them if they make up more than this share of its mass. */
+    restSpeed: 0.5,
+    movingShare: 0.05,
+    /** Share of the rubble that may lie outside the zone. */
+    outside: 0.15,
+  },
 } as const;
 
 /** 83.456 -> "1:23.46". */

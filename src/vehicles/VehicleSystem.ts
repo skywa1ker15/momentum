@@ -9,6 +9,8 @@ import { CONFIG } from "../core/config";
 import type { BlastTarget } from "../effects/Explosions";
 import type { WaterVolumes } from "../fluids/WaterVolumes";
 import type { PhysicsWorld } from "../physics/PhysicsWorld";
+import type { Mover } from "../structures/Settling";
+import type { AddLoad } from "../structures/StructureSystem";
 import { SimVehicle } from "./SimVehicle";
 import { TUNING } from "./tuning";
 import type { DriveInput, SavedVehicle, Vehicle, VehicleKind } from "./types";
@@ -19,6 +21,9 @@ const SEEK_UP = 1.5;
 const SEEK_DOWN = 1.5;
 /** Clear space left between the bodywork and someone getting out, m. */
 const EXIT_GAP = 0.25;
+
+/** Slower than this a vehicle disturbs nothing that rests on or beside it, m/s. */
+const MOVING = 0.3;
 
 const horizontal = (v: Vector3): Vector3 => new Vector3(v.x, 0, v.z);
 const triple = (v: Vector3): [number, number, number] => [v.x, v.y, v.z];
@@ -123,6 +128,21 @@ export class VehicleSystem {
       }
     }
     return best;
+  }
+
+  /** Forces of all wheels on what they stand on, for the load analysis of bridges and floors. */
+  wheelLoads(add: AddLoad): void {
+    for (const v of this.vehicles) v.wheelLoads(add);
+  }
+
+  /** Boxes round the vehicles that are on the move. */
+  movers(): Mover[] {
+    const moving = this.vehicles.filter((v) => v.body.getLinearVelocity().lengthSquared() > MOVING * MOVING);
+    return moving.map((v) => {
+      const [x, y, z] = v.tuning.hull.half;
+      const across = Math.hypot(x, z);
+      return { position: v.node.position.add(new Vector3(0, v.tuning.hull.centerY, 0)), half: [across, y + v.tuning.hull.centerY / 2, across] };
+    });
   }
 
   enter(v: Vehicle): void {
@@ -258,7 +278,7 @@ export class VehicleSystem {
     land: (v: Vehicle, impactSpeed: number): void => this.onLand?.(v, impactSpeed),
   };
 
-  private wakeAll(): void {
+  wakeAll(): void {
     for (const v of this.vehicles) v.wake();
   }
 

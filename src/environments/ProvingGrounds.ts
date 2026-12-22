@@ -284,6 +284,7 @@ export class ProvingGrounds extends BaseEnvironment {
   private course(gates: GateSpec[]): CourseSpec {
     return {
       gates,
+      jobs: [],
       demolition: {
         center: new Vector3(SITE.x, SITE.y + 0.1, SITE.z),
         radius: SITE.radius,

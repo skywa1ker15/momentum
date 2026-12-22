@@ -11,6 +11,8 @@ export interface BenchmarkHost {
   spawnProbe(position: Vector3): boolean;
   /** Sets off a blast of the given strength level at a point. */
   detonateAt(point: Vector3, level?: number): void;
+  /** Blows the front columns out of the Demolition District's tower block. */
+  startCollapse(): void;
   /** Number of physics bodies in the world. */
   readonly bodyCount: number;
   /** Render resolution actually in use, as a fraction of the window. */
@@ -52,8 +54,10 @@ interface Stage {
   /** Time to let the scene settle before recording starts. */
   settle: number;
   setUp: (host: BenchmarkHost) => void;
-  /** Called every recorded frame, for stages that keep adding load. */
-  during?: (host: BenchmarkHost, elapsed: number) => void;
+  /** Its cost is mostly the simulation's, which no graphics preset changes: left out of the suggestion. */
+  physicsBound?: boolean;
+  /** Called every recorded frame, for stages that keep adding load. `before` is the number of frames recorded before this one. */
+  during?: (host: BenchmarkHost, elapsed: number, before: number) => void;
 }
 
 const CENTRE = new Vector3(0, 0.8, 0);
@@ -118,6 +122,17 @@ const STAGES: Stage[] = [
     seconds: 5,
     settle: 2,
     setUp: (h) => h.loadEnvironment("proving-grounds"),
+  },
+  {
+    name: "Collapse",
+    what: "a twelve-storey block brought down",
+    seconds: 14,
+    settle: 2.5,
+    physicsBound: true,
+    setUp: (h) => h.loadEnvironment("demolition-district"),
+    during: (h, _t, before) => {
+      if (before === 0) h.startCollapse();
+    },
   },
 ];
 
@@ -203,7 +218,7 @@ export class Benchmark {
     }
 
     s.frames.push(frameMs);
-    stage.during?.(this.host, s.elapsed);
+    stage.during?.(this.host, s.elapsed, s.frames.length - 1);
     if (s.elapsed < stage.seconds) return;
 
     const total = s.frames.reduce((a, b) => a + b, 0);
@@ -225,7 +240,7 @@ export class Benchmark {
     const stages = this.results;
     this.state = null;
     // The idle stage says little about whether a preset is sustainable: judge on the loaded ones.
-    const loaded = stages.slice(1);
+    const loaded = stages.filter((_, i) => i > 0 && !STAGES[i].physicsBound);
     const avg = loaded.reduce((t, s) => t + s.avgFps, 0) / Math.max(1, loaded.length);
     const low = Math.min(...loaded.map((s) => s.lowFps));
     const result: BenchmarkResult = {

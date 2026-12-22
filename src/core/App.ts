@@ -10,6 +10,8 @@ import { Atmosphere } from "../render/Atmosphere";
 import { RenderPipeline } from "../render/RenderPipeline";
 import { PhysicsWorld } from "../physics/PhysicsWorld";
 import { ENVIRONMENTS } from "../environments";
+import { Settling } from "../structures/Settling";
+import { StructureSystem } from "../structures/StructureSystem";
 import type { LabEnvironment } from "../environments/Environment";
 import { GravityFields } from "../fields/GravityFields";
 import { JointManager, type Joint } from "../construction/Joints";
@@ -37,6 +39,7 @@ import { ObjectFactory, PRIMITIVE_KINDS, type PrimitiveKind, type SandboxObject 
 import { PlayerController, type MoveIntent } from "../player/PlayerController";
 import { ViewMotion } from "../player/ViewMotion";
 import { Driving } from "./Driving";
+import { Spectacle } from "./Spectacle";
 import { Outside } from "./Outside";
 import { VehicleSystem } from "../vehicles/VehicleSystem";
 import type { Vehicle } from "../vehicles/types";
@@ -46,7 +49,6 @@ import { ChallengeSystem, type ChallengeId } from "../challenges/ChallengeSystem
 import { BrowserScores } from "../persistence/Scores";
 import { WheelEffects } from "../render/WheelEffects";
 import { GoalMarker } from "../render/GoalMarker";
-import { GOALS } from "../ui/DrivePanel";
 import { CHANNEL_NAMES } from "../ui/channels";
 import type { PopulateContext } from "../environments/Environment";
 import { Benchmark, type BenchmarkHost, type BenchmarkResult } from "./Benchmark";
@@ -93,6 +95,9 @@ export class App {
   readonly gadgets: GadgetSystem;
   readonly gadgetTool: GadgetTool;
   readonly challenges: ChallengeSystem;
+  readonly structures: StructureSystem;
+  readonly settling: Settling;
+  readonly spectacle: Spectacle;
   readonly driving: Driving;
   readonly outside: Outside;
   private readonly wheelFx: WheelEffects;
@@ -163,7 +168,6 @@ export class App {
     this.pipeline = new RenderPipeline(this.scene, this.camera);
 
     this.factory = new ObjectFactory(this.scene, materials);
-    this.factory.bounds = this.environment.bounds;
     // Level of detail for shadows: tiny debris does not cast.
     const casts = (o: SandboxObject) => primitiveVolume(o.kind, o.size) >= CONFIG.limits.shadowMinVolume;
     this.factory.onSpawned.push((o) => {
@@ -187,10 +191,14 @@ export class App {
     this.fieldVisuals = new FieldVisuals(this.scene, this.fields, this.joints, materials, this.water);
     this.vehicles = new VehicleSystem(this.scene, this.world, this.water);
     this.gadgets = new GadgetSystem(this.scene, this.world, this.factory, this.joints, this.explosions);
-    this.challenges = new ChallengeSystem(this.world, this.factory, this.vehicles, this.explosions, new BrowserScores());
+    this.structures = new StructureSystem(this.scene, this.world, this.factory, this.destruction);
+    this.challenges = new ChallengeSystem(this.world, this.factory, this.vehicles, this.explosions, new BrowserScores(), this.structures);
     this.wheelFx = new WheelEffects(this.scene);
     this.goalMarker = new GoalMarker(this.scene);
     this.outside = new Outside(this, this.lighting, this.pipeline);
+    this.settling = new Settling(this.world, this.factory, (o) => this.structures.isJoined(o) || this.driving.winch.hooked === o.body || this.joints.jointsOf(o).length > 0);
+    this.applyEnvironmentLimits();
+    this.spectacle = new Spectacle(this, this.lighting, materials);
     this.wireEffects();
     this.environment.populate(this.populateContext());
 
@@ -203,6 +211,7 @@ export class App {
     this.gadgetTool = new GadgetTool(this.world, this.factory, this.gadgets);
     this.driving = new Driving(this, this.vehicles);
     this.wireVehicles();
+    this.wireStructures();
     this.outside.applyEnvironment(this.environment);
     this.overlay = new VectorOverlay(this.scene);
 
@@ -312,6 +321,13 @@ export class App {
       detonateAt: (point, level) => {
         app.explosions.detonate(point, level);
       },
+      startCollapse: () => {
+        const members = app.structures.byName("block")?.members ?? [];
+        const lowest = Math.min(...members.map((m) => m.mesh.position.y));
+        const columns = members.filter((m) => m.mesh.position.y < lowest + 0.1);
+        const front = Math.min(...columns.map((m) => m.mesh.position.z));
+        for (const m of columns) if (m.mesh.position.z < front + 0.1) app.explosions.detonate(m.mesh.position.add(new Vector3(0, 0, -m.size.z / 2 - 0.1)));
+      },
     };
   }
 
@@ -378,7 +394,7 @@ export class App {
     const eye = this.player.eyePosition;
     const dir = this.player.viewDirection;
     if (this.factory.atLimit) {
-      this.hud.toast(`Object limit reached (${CONFIG.limits.maxObjects})`);
+      this.hud.toast(`Object limit reached (${this.factory.maxObjects})`);
       return null;
     }
     const size = defaultSize(this.selectedKind);
@@ -425,7 +441,7 @@ export class App {
       this.environment.dispose();
       this.environment = entry.create();
       this.environment.build({ scene: this.scene, materials: this.materials });
-      this.factory.bounds = this.environment.bounds;
+      this.applyEnvironmentLimits();
       this.lighting.applyEnvironment(this.environment);
       this.atmosphere.applyEnvironment(this.environment);
       this.outside.applyEnvironment(this.environment);
@@ -469,11 +485,13 @@ export class App {
     };
     this.destruction.onImpact = (obj, deltaV, direction, point) => {
       this.deformation.impact(obj, deltaV, direction);
+      this.spectacle.dust.impact(obj, deltaV, point);
       if (deltaV > 1.5) this.sound.impact(deltaV / 14, MATERIALS[obj.materialId].hardness, obj.props.mass, Vector3.Distance(obj.mesh.position, this.listener));
       if (deltaV > 6 && point && MATERIALS[obj.materialId].hardness >= 4) this.effects.burst("sparks", point, Math.min(40, deltaV * 2.5));
     };
     this.explosions.onDetonate = (wave) => {
       this.effects.explosion(wave);
+      this.spectacle.replay.blast(wave);
       const distance = Vector3.Distance(wave.center, this.listener);
       this.sound.explosion(wave.radius / 10, distance);
       if (this.settings.cameraShake) this.shake = Math.min(0.35, this.shake + (wave.radius / 10) * (1.6 / (1 + distance)));
@@ -488,7 +506,34 @@ export class App {
 
   /** Everything an environment may fill itself with. */
   private populateContext(): PopulateContext {
-    return { factory: this.factory, fields: this.fields, joints: this.joints, water: this.water, vehicles: this.vehicles, gadgets: this.gadgets };
+    return { factory: this.factory, fields: this.fields, joints: this.joints, water: this.water, vehicles: this.vehicles, gadgets: this.gadgets, structures: this.structures };
+  }
+
+  private wireStructures(): void {
+    this.structures.loadSources.push((add) => this.vehicles.wheelLoads(add));
+    this.structures.loadSources.push((add) => this.driving.winch.ropeLoad(add));
+    this.driving.winch.onHook = (body) => {
+      const obj = this.factory.fromBody(body);
+      if (obj) this.factory.wake(obj);
+    };
+    this.settling.movers = () => this.vehicles.movers();
+    // Parked vehicles rest on their wheels' rays, so the engine does not wake them when the floor goes.
+    this.structures.onRelease = (structure, members) => {
+      this.vehicles.wakeAll();
+      this.spectacle.released(structure, members);
+    };
+    this.structures.onFailure = (f) => this.spectacle.failure(f);
+    this.factory.onRemoved.push((o) => {
+      if (this.structures.originOf(o)) this.vehicles.wakeAll();
+    });
+    this.grab.fixed = (obj) => this.structures.isStanding(obj);
+    this.explosions.onStir = (obj) => this.settling.disturb(obj);
+  }
+
+  private applyEnvironmentLimits(): void {
+    this.factory.bounds = this.environment.bounds;
+    this.factory.maxObjects = this.environment.maxObjects;
+    this.settling.enabled = this.environment.structures;
   }
 
   private wireVehicles(): void {
@@ -522,7 +567,7 @@ export class App {
   private casters: AbstractMesh[] = [];
 
   /** Where sounds are heard from. */
-  private get listener(): Vector3 {
+  get listener(): Vector3 {
     return this.driving.vehicle ? this.camera.position : this.player.eyePosition;
   }
 
@@ -552,7 +597,7 @@ export class App {
       return true;
     }
     const result = this.gadgets.use(target.gadget);
-    if (result === "limit") this.hud.toast(`Object limit reached (${CONFIG.limits.maxObjects})`);
+    if (result === "limit") this.hud.toast(`Object limit reached (${this.factory.maxObjects})`);
     else if (result === "none") this.hud.toast("Nothing is on this channel yet");
     else if (result === "fired") this.sound.click(740);
     return true;
@@ -562,11 +607,11 @@ export class App {
 
   toggleGoals(): void {
     if (!this.environment.outdoor) {
-      this.hud.toast("Goals are at the Proving Grounds (F4)");
+      this.hud.toast("Goals are at the Proving Grounds and the Demolition District (F4)");
       return;
     }
     const open = this.hud.drive.listOpen;
-    this.hud.drive.setList(open ? null : new Map(GOALS.map((g) => [g.id, this.challenges.best(g.id)])));
+    this.hud.drive.setList(open ? null : new Map(this.challenges.available().map((id) => [id, this.challenges.best(id)])));
   }
 
   startGoal(id: ChallengeId | null): void {
@@ -574,14 +619,15 @@ export class App {
     this.challenges.cancel();
     const course = this.environment.outdoor?.course;
     if (!id || !course) return;
-    if (id === "demolition") {
+    const site = id === "demolition" ? course.demolition : course.jobs.find((j) => j.id === id);
+    if (site) {
       if (this.driving.vehicle && !this.driving.leave()) {
         this.hud.toast("Get out of the vehicle first");
         return;
       }
       this.selection.select(null);
-      this.player.teleport(course.demolition.standPoint, course.demolition.standYaw);
-      this.setTool("blast");
+      this.player.teleport(site.standPoint, site.standYaw);
+      this.setTool(id === "demolition" ? "blast" : "gadget");
     }
     this.challenges.start(id, this.populateContext());
   }
@@ -628,7 +674,7 @@ export class App {
     if (!src) return null;
     const lift = (src.kind === "box" ? src.size.y : src.kind === "sphere" ? src.size.x : src.size.y) + 0.15;
     const copy = this.factory.duplicate(src, new Vector3(0, lift, 0));
-    this.hud.toast(copy ? `Duplicated ${src.kind} #${src.id}` : `Object limit reached (${CONFIG.limits.maxObjects})`);
+    this.hud.toast(copy ? `Duplicated ${src.kind} #${src.id}` : `Object limit reached (${this.factory.maxObjects})`);
     return copy;
   }
 
@@ -654,7 +700,7 @@ export class App {
       case "blast":
         return `${this.explosions.levelName} charge`;
       case "gadget":
-        return `${this.gadgetTool.kind} · ${CHANNEL_NAMES[this.gadgetTool.channel]} channel`;
+        return `${this.gadgetTool.kind} · ${CHANNEL_NAMES[this.gadgetTool.channel]} channel${this.gadgetTool.kind === "charge" ? ` · ${this.gadgetTool.delay} s` : ""}`;
       default:
         return this.grab.held ? "hold T to turn" : "";
     }
@@ -705,6 +751,8 @@ export class App {
     this.driving.winch.release();
     this.vehicles.clear();
     this.wheelFx.clear();
+    this.structures.clear();
+    this.spectacle.clear();
     this.joints.clear();
     this.fields.clear();
     this.water.clear();
@@ -776,6 +824,7 @@ export class App {
       destruction: this.destruction,
       vehicles: this.vehicles,
       gadgets: this.gadgets,
+      structures: this.structures,
       roomBody: (name) => this.environment.roomBody(name) ?? this.vehicles.byNodeName(name)?.body ?? null,
     };
   }
@@ -857,8 +906,13 @@ export class App {
       else if (this.mode === "edit") input.requestLock();
     }
 
+    // While a replay runs the laboratory stands still, and only the key that ends it works.
+    if (this.spectacle.replay.active && (this.mode !== "play" || input.wasPressed("KeyL"))) this.spectacle.replay.stop();
+    else if (locked && !this.spectacle.replay.active && input.wasPressed("KeyL")) this.spectacle.toggleReplay();
+
     let intent = IDLE;
-    if (locked && this.driving.vehicle) {
+    if (this.spectacle.replay.active) this.driving.idle();
+    else if (locked && this.driving.vehicle) {
       this.driving.control();
       handleShared(this);
     } else if (locked) {
@@ -881,7 +935,7 @@ export class App {
     } else this.driving.idle();
 
     // The menu is a pause screen: nothing moves while it is open (including before first entry).
-    const frozen = this.mode === "menu";
+    const frozen = this.mode === "menu" || this.spectacle.replay.active;
     if (!frozen && !this.driving.vehicle) this.player.update(dt, intent);
     if (!this.driving.vehicle) this.syncCamera(dt, intent, frozen);
 
@@ -899,7 +953,7 @@ export class App {
     this.driving.carry(frozen || this.world.paused);
     this.atmosphere.update(frozen ? 0 : dt, this.camera.position);
     this.deformation.update(simDt);
-    this.effects.update(this.explosions.waves, frozen || this.world.paused ? 0 : this.world.timeScale);
+    this.effects.update(this.explosions.waves, this.spectacle.pace(frozen || this.world.paused ? 0 : this.world.timeScale));
 
     if (++this.frame % 30 === 0) {
       this.factory.cullOutOfBounds();
@@ -907,7 +961,7 @@ export class App {
       // Adaptive particle budget: quality preset, halved when the frame rate sags.
       const fps = this.engine.getFps();
       const headroom = fps < 25 ? 0.25 : fps < 42 ? 0.5 : 1;
-      this.effects.budget = FX_BUDGET[this.quality] * headroom;
+      this.effects.budget = this.spectacle.dust.budget = FX_BUDGET[this.quality] * headroom;
       this.wheelFx.budget = FX_BUDGET[this.quality] * headroom;
       // Atmosphere is decoration, so it thins out first when frames are scarce.
       this.atmosphere.setDensity(ATMOSPHERE[this.quality] * headroom);
@@ -946,9 +1000,9 @@ export class App {
         frameMs: this.engine.getDeltaTime(),
         objects: this.factory.count,
         debris: this.factory.debrisCount,
-        particles: this.effects.activeParticles,
+        particles: this.effects.activeParticles + this.spectacle.dust.activeParticles,
         fractures: this.destruction.stats.fractures,
-        objectLimit: CONFIG.limits.maxObjects,
+        objectLimit: this.factory.maxObjects,
         // Parked bodies are inert and far below the world: they are not part of the experiment.
         bodies: this.world.bodyCount - this.factory.pooledCount,
         backend: this.backend,
@@ -958,6 +1012,9 @@ export class App {
       },
       performance.now(),
     );
+
+    const tremor = this.spectacle.update(dt, frozen || this.world.paused ? 0 : this.world.timeScale);
+    if (this.settings.cameraShake) this.shake = Math.max(this.shake, tremor);
 
     this.scene.render();
     input.endFrame();

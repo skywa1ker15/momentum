@@ -19,6 +19,7 @@ import { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import type { PhysicsShape } from "@babylonjs/core/Physics/v2/physicsShape";
 import type { VehicleSystem } from "../vehicles/VehicleSystem";
 import type { GadgetSystem } from "../gadgets/GadgetSystem";
+import type { StructureSystem } from "../structures/StructureSystem";
 import type { OutdoorSpec, WorldBounds } from "./Outdoor";
 
 export interface EnvironmentContext {
@@ -35,6 +36,7 @@ export interface PopulateContext {
   /** Absent in tests that only need objects. */
   vehicles?: VehicleSystem;
   gadgets?: GadgetSystem;
+  structures?: StructureSystem;
 }
 
 export interface LightRig {
@@ -58,6 +60,10 @@ export interface LabEnvironment {
   readonly lightRig: LightRig;
   /** Anything beyond these is removed (objects) or brought back (player, vehicles). */
   readonly bounds: WorldBounds;
+  /** Most objects allowed at once. */
+  readonly maxObjects: number;
+  /** Has buildings that can collapse: rubble at rest is locked in place, and collapses are filmed for replay. */
+  readonly structures: boolean;
   /** Set for open-air environments, which get a sky, a sun and a horizon instead of lamps. Valid after build(). */
   readonly outdoor: OutdoorSpec | null;
   /** Static meshes that should cast shadows. */
@@ -92,6 +98,8 @@ export abstract class BaseEnvironment implements LabEnvironment {
   abstract readonly lightRig: LightRig;
   readonly gravityY: number = CONFIG.physics.gravity;
   readonly bounds: WorldBounds = { radius: CONFIG.limits.worldRadius, ceiling: CONFIG.limits.worldCeiling, killY: CONFIG.limits.killPlaneY };
+  readonly maxObjects: number = CONFIG.limits.maxObjects;
+  readonly structures: boolean = false;
   readonly outdoor: OutdoorSpec | null = null;
   readonly shadowCasters: AbstractMesh[] = [];
   readonly staticMeshes: AbstractMesh[] = [];

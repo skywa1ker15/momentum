@@ -116,7 +116,7 @@ describe("proving grounds", () => {
     const idle = { forward: 0, strafe: 0, sprint: false, jump: false };
     for (let i = 0; i < 60; i++) player.update(1 / 60, idle);
     expect(player.grounded).toBe(true);
-    const { center } = lab.spec.lake;
+    const { center } = lab.spec.lake!;
     let nearest = Infinity;
     for (let i = 0; i < 60 * 40; i++) {
       const p = player.position;
@@ -135,7 +135,7 @@ describe("proving grounds", () => {
     simulate(lab.world, 12);
     expect(lab.destruction.stats).toEqual({ fractures: 0, bondsBroken: 0 });
     expect(Math.abs(top() - before)).toBeLessThan(0.05);
-    expect(before - lab.spec.course.demolition.center.y).toBeGreaterThan(2 * lab.spec.course.demolition.targetHeight);
+    expect(before - lab.spec.course.demolition!.center.y).toBeGreaterThan(2 * lab.spec.course.demolition!.targetHeight);
     lab.dispose();
   });
 

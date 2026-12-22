@@ -1,5 +1,4 @@
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
-import { PhysicsMotionType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import { CONFIG } from "../core/config";
 import type { ObjectFactory, SandboxObject } from "../objects/ObjectFactory";
 import type { PhysicsWorld } from "../physics/PhysicsWorld";
@@ -61,7 +60,7 @@ export class ForceTool {
   /** Starts a continuous force at the hit point. Returns false when nothing dynamic is under the crosshair. */
   begin(eye: Vector3, dir: Vector3): boolean {
     const hit = this.pick(eye, dir);
-    if (!hit) return false;
+    if (!hit || !this.factory.loosen(hit.obj)) return false;
     this.target = hit.obj;
     // Store the application point in the body's rotated frame so it stays attached as the body turns.
     const q = Quaternion.Inverse(hit.obj.mesh.rotationQuaternion ?? Quaternion.Identity());
@@ -82,6 +81,7 @@ export class ForceTool {
   strike(eye: Vector3, dir: Vector3): SandboxObject | null {
     const hit = this.pick(eye, dir);
     if (!hit) return null;
+    this.factory.loosen(hit.obj);
     if (this.mode === "torque") {
       // Angular impulse about the view direction: the selected torque acting for the impulse duration.
       hit.obj.body.applyAngularImpulse(dir.scale(this.torque * CONFIG.force.impulseDuration));
@@ -107,9 +107,9 @@ export class ForceTool {
 
   private pick(eye: Vector3, dir: Vector3): { obj: SandboxObject; point: Vector3 } | null {
     const hit = this.world.raycast(eye, eye.add(dir.scale(CONFIG.force.reach)));
-    if (!hit || hit.body.getMotionType() !== PhysicsMotionType.DYNAMIC) return null;
+    if (!hit) return null;
     const obj = this.factory.fromBody(hit.body);
-    return obj ? { obj, point: hit.point } : null;
+    return obj && !obj.props.isStatic ? { obj, point: hit.point } : null;
   }
 
   private apply(): void {

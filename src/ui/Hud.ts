@@ -1,9 +1,11 @@
+import { Color3 } from "@babylonjs/core/Maths/math.color";
 import "./styles.css";
 import type { PrimitiveKind } from "../objects/ObjectFactory";
 import { Inspector } from "./Inspector";
 import { DrivePanel } from "./DrivePanel";
 import { Menu, type MenuEnvironment } from "./Menu";
 import { Onboarding } from "./Onboarding";
+import { stressColor } from "../render/StressOverlay";
 import { formatBenchmark, type BenchmarkResult } from "../core/Benchmark";
 import { QUALITY_ORDER as ORDER, type QualityLevel } from "../core/config";
 
@@ -36,9 +38,9 @@ const CONTROLS: Array<[string, Array<[string, string]>]> = [
   ["Field tool", [["LMB", "Place attractor, repulsor, gravity zone or water volume"], ["RMB", "Remove the one aimed at"], ["Scroll", "Change type"], ["V", "Change field strength"]]],
   ["Link tool", [["LMB LMB", "Join an object to another object or to the room"], ["RMB", "Remove joints on target / cancel"], ["Scroll", "Weld, hinge, ball, motor, slider, spring or rope"], ["V", "Reel in the rope on the target (Shift+V pays out)"]]],
   ["Blast tool", [["LMB", "Detonate a charge where you aim"], ["Scroll", "Charge size"]]],
-  ["Gadget tool", [["LMB", "Place a charge, cannon, button or relay"], ["RMB", "Remove the one aimed at"], ["Scroll", "Change type"], ["V", "Change channel: a button fires everything on its own colour"]]],
+  ["Gadget tool", [["LMB", "Place a charge, cannon, button or relay"], ["RMB", "Remove the one aimed at"], ["Scroll", "Change type"], ["V", "Change channel: a button fires everything on its own colour"], ["G", "Longer delay for the charge aimed at, or else the next one placed (Shift+G shorter)"]]],
   ["Driving", [["E", "Get in / out"], ["W S A D", "Throttle, brake and reverse, steer"], ["Space", "Handbrake"], ["C", "Chase or cockpit camera"], ["R", "Put the vehicle back on its wheels"], ["F", "Hook / release the winch where you aim"], ["LMB RMB", "Reel the winch in / out"]]],
-  ["Outdoors", [["J", "Goals: lap, jump, demolition"], ["K", "Later in the day (Shift+K earlier)"]]],
+  ["Outdoors", [["J", "Goals of this place"], ["K", "Later in the day (Shift+K earlier)"], ["O", "Stress view: how close each part of a building is to failing"], ["L", "Replay the last collapse in slow motion / stop"]]],
   ["Simulation", [["P", "Pause / resume"], ["[  ]", "Slower / faster"], ["R", "Reset experiment"], ["Z", "Undo the last reset or load"], ["F4", "Next environment"], ["B", "Destruction intensity: off, low, normal, high"]]],
   ["Interface", [["Q", "Next tool (Shift+Q previous)"], ["Tab", "Edit mode: free the mouse to edit properties"], ["H", "Toggle this guide"], ["U", "Hide / show the interface"], ["F2", "Cycle graphics quality"], ["Esc", "Menu: environments, save / load, settings"]]],
 ];
@@ -50,6 +52,15 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, h
   if (className) e.className = className;
   if (html !== undefined) e.innerHTML = html;
   return e;
+}
+
+/** The colours of the stress view from unloaded to failing, for CSS. */
+function stressRamp(): string[] {
+  const linear = new Float32Array(4);
+  return Array.from({ length: 21 }, (_, i) => {
+    stressColor(i / 20, linear, 0);
+    return new Color3(linear[0], linear[1], linear[2]).toGammaSpace().toHexString();
+  });
 }
 
 /** DOM overlay. Purely presentational: reads state passed in, raises intent through callbacks. */
@@ -75,6 +86,10 @@ export class Hud {
   private readonly brandSub: HTMLElement;
   private readonly editBanner: HTMLElement;
   private readonly stat: Record<string, HTMLElement> = {};
+  private readonly stress: HTMLElement;
+  private readonly replay: HTMLElement;
+  private readonly replayFill: HTMLElement;
+  private readonly replayHint: HTMLElement;
   private readonly slots = new Map<PrimitiveKind, HTMLElement>();
   private toastTimer = 0;
   private lastStatsAt = 0;
@@ -100,6 +115,20 @@ export class Hud {
       this.stat[key] = value;
     }
     this.root.appendChild(telemetry);
+
+    this.stress = el("div", "panel stress-legend");
+    const ramp = el("div", "stress-ramp");
+    ramp.style.background = `linear-gradient(90deg, ${stressRamp().join(", ")})`;
+    this.stress.append(el("div", "stress-head", "<span>Stress</span><kbd>O</kbd>"), ramp, el("div", "stress-ends", "<span>safe</span><span>failing</span>"));
+    this.root.appendChild(this.stress);
+
+    this.replay = el("div", "panel replay-banner", '<span class="replay-name">Replay</span>');
+    const track = el("div", "replay-track");
+    this.replayFill = el("div", "replay-fill");
+    track.appendChild(this.replayFill);
+    this.replay.append(track, el("span", "replay-stop", "<kbd>L</kbd> stop"));
+    this.replayHint = el("div", "panel replay-hint", "<kbd>L</kbd> replay");
+    this.root.append(this.replay, this.replayHint);
 
     this.crosshair = el("div", "crosshair");
     this.targetLabel = el("div", "target-label");
@@ -184,6 +213,22 @@ export class Hud {
   setOutdoor(on: boolean): void {
     this.root.classList.toggle("outdoor", on);
     if (!on) this.drive.setList(null);
+  }
+
+  /** Explains the colours while the stress view is on. */
+  setStressLegend(on: boolean): void {
+    this.stress.classList.toggle("visible", on);
+  }
+
+  /** How far through a replay we are, 0..1, in place of the building tools. Null when none is playing. */
+  setReplay(progress: number | null): void {
+    this.root.classList.toggle("replaying", progress !== null);
+    if (progress !== null) this.replayFill.style.transform = `scaleX(${Math.min(1, Math.max(0, progress)).toFixed(4)})`;
+  }
+
+  /** Says that there is a collapse to replay. */
+  setReplayHint(on: boolean): void {
+    this.replayHint.classList.toggle("visible", on);
   }
 
   setEnvironment(id: string, name: string): void {

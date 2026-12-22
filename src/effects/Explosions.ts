@@ -61,6 +61,8 @@ export function blastImpulsePerArea(strength: number, radius: number, r: number)
  */
 export class ExplosionSystem {
   onDetonate: ((wave: BlastWave) => void) | null = null;
+  /** A blast is about to push an object that is held still. */
+  onStir: ((obj: SandboxObject) => void) | null = null;
   level: number = CONFIG.explosion.defaultLevel;
   readonly waves: BlastWave[] = [];
   /** Bodies outside the factory that blasts also push. Read afresh every step, so the owner may keep changing the list. */
@@ -117,19 +119,24 @@ export class ExplosionSystem {
         const r = Vector3.Distance(com, wave.center);
         if (r > wave.front || r > wave.radius) continue;
         wave.reachedBodies.add(target.body);
-        this.push(wave, target.body, target.area, com, r);
+        const blow = this.blow(wave, target.body, target.area, com, r);
+        if (blow) target.body.applyImpulse(blow.impulse, com);
       }
       if (wave.front >= wave.radius) this.waves.splice(i, 1);
     }
   }
 
   private hit(wave: BlastWave, obj: SandboxObject, com: Vector3, r: number): void {
-    const blow = this.push(wave, obj.body, presentedArea(obj), com, r);
-    if (blow) this.destruction?.registerImpact(obj, blow.impulse, blow.point, 10);
+    const blow = this.blow(wave, obj.body, presentedArea(obj), com, r);
+    if (!blow) return;
+    if (obj.anchored && blow.impulse.length() > CONFIG.explosion.stirSpeed * obj.props.mass) this.onStir?.(obj);
+    // Judged first: a member knocked out of a structure is only then free to be thrown.
+    this.destruction?.registerImpact(obj, blow.impulse.length(), blow.point, 10);
+    obj.body.applyImpulse(blow.impulse, com);
   }
 
-  /** Pushes a body away from the blast. Returns the impulse and where it struck, or null if the body was sheltered. */
-  private push(wave: BlastWave, body: PhysicsBody, area: number, com: Vector3, r: number): { impulse: number; point: Vector3 } | null {
+  /** Impulse the blast gives a body, away from its centre, and where it strikes. Null if the body is sheltered. */
+  private blow(wave: BlastWave, body: PhysicsBody, area: number, com: Vector3, r: number): { impulse: Vector3; point: Vector3 } | null {
     let impulse = blastImpulsePerArea(wave.strength, wave.radius, r) * area;
     if (impulse <= 0) return null;
     const dir = r > 1e-3 ? com.subtract(wave.center).scaleInPlace(1 / r) : Vector3.Up();
@@ -141,8 +148,7 @@ export class ExplosionSystem {
       if (!loose) return null; // behind a wall or the floor
       impulse *= CONFIG.explosion.shieldedFactor;
     }
-    body.applyImpulse(dir.scale(impulse), com);
-    return { impulse, point: hit && hit.body === body ? hit.point : com };
+    return { impulse: dir.scale(impulse), point: hit && hit.body === body ? hit.point : com };
   }
 }
 

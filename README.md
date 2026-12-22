@@ -2,7 +2,7 @@
 
 An advanced 3D physics sandbox set in an experimental laboratory and on the open ground outside it. Built with Babylon.js, Havok Physics, TypeScript and Vite.
 
-**Status:** Version 1.1. Phases 1 to 8 complete. Frame rates on the target laptop are still unmeasured. See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next and [docs/DEVLOG.md](docs/DEVLOG.md) for what was built and tested.
+**Status:** Version 1.2. Phases 1 to 9 complete. Frame rates on the target laptop are still unmeasured. See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next and [docs/DEVLOG.md](docs/DEVLOG.md) for what was built and tested.
 
 ## Run
 
@@ -24,7 +24,7 @@ npm run check      # lint + typecheck + tests + build (what CI runs)
 | W A S D / mouse | Move / look |
 | Shift, Space | Sprint, jump |
 | 1 2 3, then F | Choose shape, spawn it |
-| M / N | Next / previous material (wood, steel, concrete, glass, rubber, plastic, ice, elastic) |
+| M / N | Next / previous material (wood, steel, concrete, glass, rubber, plastic, ice, elastic, brick) |
 | E | Get into a vehicle, press a button or fire a cannon in reach; otherwise select / deselect the targeted object for inspection |
 | C | Duplicate the selected or targeted object |
 | X | Delete the targeted or held object |
@@ -35,9 +35,12 @@ npm run check      # lint + typecheck + tests + build (what CI runs)
 | Link: LMB then LMB, RMB, scroll, hold V | Join an object to another object, a vehicle or the room, remove joints, choose weld / hinge / ball / motor / slider / spring / rope, reel a rope in (Shift+V pays out) |
 | Blast: LMB, scroll | Detonate a charge where you aim, change charge size |
 | Gadget: LMB, RMB, scroll, V | Place a charge / cannon / button / relay, remove the one aimed at, change type, change channel |
-| F4 | Next environment (Test Chamber, Gravity Laboratory, Destruction Arena, Construction Zone, Proving Grounds) |
-| J | Goals: timed lap, longest jump, demolition (Proving Grounds) |
-| K / Shift+K | An hour later / earlier (Proving Grounds; a slider is in edit mode) |
+| Gadget: G / Shift+G | A charge's delay after its channel fires, 0 to 9.75 s: of the charge aimed at, otherwise of the next one placed |
+| F4 | Next environment (Test Chamber, Gravity Laboratory, Destruction Arena, Construction Zone, Proving Grounds, Demolition District) |
+| J | Goals of the Proving Grounds and the Demolition District |
+| O | Stress view: colours every part of a building from unloaded to about to fail |
+| L | Replay the last collapse in slow motion; again to stop |
+| K / Shift+K | An hour later / earlier (outdoors; a slider is in edit mode) |
 | Esc | Menu: environments, save / load experiments, settings. The simulation is frozen while it is open |
 | B | Destruction intensity: off, low, normal, high |
 | Tab | Edit mode: frees the mouse to edit properties and world gravity |
@@ -67,9 +70,18 @@ npm run check      # lint + typecheck + tests + build (what CI runs)
 - **Gadgets** work by channel. A button fires every charge and cannon of its own colour, and switches every motor that carries a relay of that colour.
 - **Goals** are optional: a timed lap through six gates, the longest jump, and flattening the tower with five charges. Best results are kept in the browser.
 
+## Demolition District
+
+A few blocks of an old town with four buildings that carry their own weight: a twelve-storey concrete block (36 m), a 40 m brick chimney, a steel truss bridge over a railway cutting, and the house next door to the block.
+
+- **They fall because they must.** Every part knows what it carries. Take supports away and their load moves to the neighbours; what is overloaded fails, and what loses its last path to the ground comes down. Press `O` to see how close each part is to failing.
+- **Charges can be delayed**, so one channel can fire them one after another. Blow the two blocks of one wall out of the chimney's foot and it goes over the corner that opens, whichever side you choose.
+- **The truck counts too.** The bridge feels its wheels, and a winch hooked to a building pulls on it.
+- **Goals:** bring down the block without touching the house, lay the chimney in its marked zone, drop the bridge, each with as few charges as you can.
+
 ## Saving experiments
 
-The menu's Experiments tab has three save slots (stored in the browser) plus export to and import from a `.json` file. A save holds every object, joint, field, water volume, vehicle and gadget with positions, velocities and properties, the gravity setting and the destruction level. Files are validated on import; an invalid file is rejected with a reason and changes nothing.
+The menu's Experiments tab has three save slots (stored in the browser) plus export to and import from a `.json` file. A save holds every object, joint, field, water volume, vehicle, gadget and building with positions, velocities and properties, the gravity setting and the destruction level. Files are validated on import; an invalid file is rejected with a reason and changes nothing.
 
 ## Simulated vs visual
 
@@ -79,6 +91,7 @@ The menu's Experiments tab has three save slots (stored in the browser) plus exp
 | Gravity fields and zones | Shock ring of a blast, camera shake |
 | Joints, motors, springs, sliders; the soft spring lattice | Squash of rubber / elastic / plastic on impact |
 | Fracture, bond breaking | Water surface and volume tint |
+| Buildings: the load on every joint, what fails and when, how the pieces fall | The stress view's colours, dust clouds, rumble and ground shake; the slow-motion replay, which plays a recording |
 | Blast impulses (pressure front) | Velocity and force arrows, field and joint markers |
 | Water buoyancy and drag | Bloom, glow, fog, reflections, ambient occlusion |
 | Vehicles: a rigid chassis on sprung, damped wheels; tyre grip that runs out; drive, brakes, drag; the winch | Wheels, steering and suspension as drawn; engine sound; skid marks and dust |
@@ -92,7 +105,7 @@ The right-hand column is decoration. Switching any of it off changes how the lab
 
 ## Measuring performance
 
-Press **F9**, or use Settings, to run the benchmark: five fixed stages (an empty room, 150 objects settling, a large blast through them, the arena wall broken apart, the Proving Grounds) with the average and 1% low frame rate for each. It suggests a preset, and offers the result as text to copy.
+Press **F9**, or use Settings, to run the benchmark: six fixed stages (an empty room, 150 objects settling, a large blast through them, the arena wall broken apart, the Proving Grounds, a tower block collapsing) with the average and 1% low frame rate for each. It suggests a preset, and offers the result as text to copy.
 
 ## Graphics presets
 

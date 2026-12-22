@@ -1,15 +1,17 @@
 import type { ExplosionSystem } from "../effects/Explosions";
 import type { PopulateContext } from "../environments/Environment";
-import type { CourseSpec, GateSpec } from "../environments/Outdoor";
+import type { CourseSpec, GateSpec, JobId } from "../environments/Outdoor";
 import type { ObjectFactory, SandboxObject } from "../objects/ObjectFactory";
 import type { PhysicsWorld } from "../physics/PhysicsWorld";
+import type { StructureSystem } from "../structures/StructureSystem";
 import { DemolitionGoal } from "./DemolitionGoal";
 import type { ChallengeState, Goal, Vehicles } from "./Goal";
+import { JobGoal } from "./JobGoal";
 import { JumpGoal } from "./JumpGoal";
 import { LapGoal } from "./LapGoal";
 import { charges, lapTime, metres } from "./rules";
 
-export type ChallengeId = "lap" | "jump" | "demolition";
+export type ChallengeId = "lap" | "jump" | "demolition" | JobId;
 
 export interface ChallengeStatus {
   id: ChallengeId;
@@ -30,12 +32,15 @@ const SCORING: Record<ChallengeId, { title: string; lowerIsBetter: boolean; form
   lap: { title: "Timed lap", lowerIsBetter: true, format: lapTime },
   jump: { title: "Longest jump", lowerIsBetter: false, format: metres },
   demolition: { title: "Demolition", lowerIsBetter: true, format: charges },
+  block: { title: "Tower block", lowerIsBetter: true, format: charges },
+  chimney: { title: "Mill chimney", lowerIsBetter: true, format: charges },
+  bridge: { title: "Truss bridge", lowerIsBetter: true, format: charges },
 };
 
 /**
  * The optional goals of an open-air environment. One is in play at a time; it watches the
- * simulation after every step and never acts on it, apart from rebuilding the demolition
- * structure when a run starts. Times are simulated time, so slow motion is no advantage.
+ * simulation after every step and never acts on it, apart from rebuilding what is to be
+ * demolished when a run starts. Times are simulated time, so slow motion is no advantage.
  */
 export class ChallengeSystem {
   onFinish: ((s: ChallengeStatus, record: boolean) => void) | null = null;
@@ -51,6 +56,8 @@ export class ChallengeSystem {
     private readonly vehicles: Vehicles,
     private readonly explosions: ExplosionSystem,
     private readonly store: ScoreStore,
+    /** Needed for the jobs of a course. */
+    private readonly structures: StructureSystem | null = null,
   ) {
     world.onAfterStep.add((dt) => this.step(dt));
   }
@@ -67,6 +74,16 @@ export class ChallengeSystem {
     return this.active?.goal.nextGate ?? null;
   }
 
+  /** The goals of the current course, in the order they are listed. */
+  available(): ChallengeId[] {
+    const course = this.course;
+    if (!course) return [];
+    const ids: ChallengeId[] = course.gates.length > 0 ? ["lap", "jump"] : [];
+    if (course.demolition) ids.push("demolition");
+    if (this.structures) ids.push(...course.jobs.map((j) => j.id));
+    return ids;
+  }
+
   /** Best result so far, formatted for display, whether or not that goal is in play. */
   best(id: ChallengeId): string | null {
     const score = this.score(id);
@@ -80,21 +97,24 @@ export class ChallengeSystem {
     this.structure = new Set();
   }
 
-  /** Puts a goal in play. Where the player stands is up to the caller. */
+  /** Puts a goal in play, if the course has it. Where the player stands is up to the caller. */
   start(id: ChallengeId, populate: PopulateContext): void {
     this.cancel();
     const course = this.course;
     if (!course) return;
     let goal: Goal;
     if (id === "demolition") {
+      if (!course.demolition) return;
       const run = new DemolitionGoal(course.demolition, populate, this.factory, this.vehicles, this.explosions, this.structure);
       this.structure = run.structure;
       goal = run;
-    } else if (id === "jump") {
-      goal = new JumpGoal(this.world, this.vehicles);
-    } else {
+    } else if (id === "jump" || id === "lap") {
       if (course.gates.length === 0) return;
-      goal = new LapGoal(course.gates, this.world, this.vehicles);
+      goal = id === "jump" ? new JumpGoal(this.world, this.vehicles) : new LapGoal(course.gates, this.world, this.vehicles);
+    } else {
+      const job = course.jobs.find((j) => j.id === id);
+      if (!job || !this.structures) return;
+      goal = new JobGoal(job, populate, this.factory, this.structures, this.explosions);
     }
     this.active = { id, goal };
   }
@@ -104,7 +124,7 @@ export class ChallengeSystem {
     this.active = null;
   }
 
-  /** A cannon shot counts as a charge in a demolition run. */
+  /** A cannon shot counts as a charge when something is to be demolished. */
   registerShot(): void {
     this.active?.goal.shot?.();
   }

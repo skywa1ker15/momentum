@@ -131,7 +131,7 @@ export class WaterVolumes {
     if (this.volumes.length === 0) return;
     const gravity = this.world.gravity;
     for (const obj of this.factory.all) {
-      if (obj.props.isStatic) continue;
+      if (obj.props.isStatic || obj.anchored) continue;
       const center = obj.body.getObjectCenterWorld();
       let wetNow = false;
       for (const water of this.volumes) {

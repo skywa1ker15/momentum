@@ -4,6 +4,7 @@ import { GravityLab } from "./GravityLab";
 import { DestructionArena } from "./DestructionArena";
 import { ConstructionZone } from "./ConstructionZone";
 import { ProvingGrounds } from "./ProvingGrounds";
+import { DemolitionDistrict } from "./DemolitionDistrict";
 
 export interface EnvironmentEntry {
   id: string;
@@ -18,4 +19,5 @@ export const ENVIRONMENTS: readonly EnvironmentEntry[] = [
   { id: "destruction-arena", name: "Destruction Arena", description: "A bonded brick wall, glass panes and a wrecking ball released as you arrive.", create: () => new DestructionArena() },
   { id: "construction-zone", name: "Construction Zone", description: "Working machines to study and a depot of beams, planks and wheels to build with.", create: () => new ConstructionZone() },
   { id: "proving-grounds", name: "Proving Grounds", description: "Open country to drive in: a road loop round a lake, jumps, and a tower to bring down.", create: () => new ProvingGrounds() },
+  { id: "demolition-district", name: "Demolition District", description: "A tower block, a mill chimney and a railway bridge to bring down, and a house next door that must survive.", create: () => new DemolitionDistrict() },
 ];

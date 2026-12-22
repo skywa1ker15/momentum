@@ -104,6 +104,8 @@ export class SimVehicle implements Vehicle {
 
   private readonly shapes: PhysicsShape[];
   private readonly wheels: Wheel[] = [];
+  /** Length of the last step, s. */
+  private lastStep = 1 / 60;
   private steer = 0;
   private prevSteer = 0;
   private gear = 0;
@@ -235,6 +237,7 @@ export class SimVehicle implements Vehicle {
       if (input === null && !this.released && this.dormant) return;
       this.wake();
     }
+    this.lastStep = dt;
     const s = this.state.read();
     const command = input ?? PARKED;
     this.speed = Vector3.Dot(s.velocity, s.forward);
@@ -251,6 +254,11 @@ export class SimVehicle implements Vehicle {
     this.roll(dt, command);
     this.report(dt, fallSpeed, events);
     this.rest(dt, input);
+  }
+
+  /** Reports the force of each wheel on whatever it stands on, as of the last step it was driven in. */
+  wheelLoads(add: (body: PhysicsBody, point: Vector3, force: Vector3) => void): void {
+    for (const w of this.wheels) if (w.ground && w.load > 0) add(w.ground, w.point, w.normal.scale(-w.load / this.lastStep));
   }
 
   private turnWheels(dt: number, input: number): void {
@@ -354,9 +362,10 @@ export class SimVehicle implements Vehicle {
       this.wheelsOnGround++;
       w.point.copyFrom(hit.point);
       w.normal.copyFrom(hit.normal);
-      if (w.ground !== hit.body) {
+      const moves = hit.body.getMotionType() === PhysicsMotionType.DYNAMIC;
+      if (w.ground !== hit.body || moves !== (w.groundState !== null)) {
         w.ground = hit.body;
-        w.groundState = hit.body.getMotionType() === PhysicsMotionType.DYNAMIC ? new RigidState().bind(hit.body) : null;
+        w.groundState = moves ? new RigidState().bind(hit.body) : null;
       }
       w.groundState?.read();
       // Compression from the fully extended wheel; at rest it equals the sag.

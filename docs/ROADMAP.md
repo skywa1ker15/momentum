@@ -34,7 +34,7 @@ Dropped from the plan, with reasons: multi-select (every tool acts on one aimed 
 An audit after Phase 6 found 21 problems; 18 are fixed (see the dev log). Open: frame rate and WebGPU on the target laptop are still unmeasured, and nobody has listened to the sound.
 
 ## Phase 7 - Optimisation and release (complete)
-A benchmark (Settings, or F9) runs a fixed four-stage sequence and reports average and 1% low frame rates, suggests a preset and offers the result as text to copy. Object and body pooling: removing an object parks its mesh and body, and the next spawn reuses the pair with a fresh collision shape, measured at 0.061 ms against 0.166 ms, which takes a 40-fragment break from about 6.6 ms to 2.8 ms. Curved shapes have two levels of detail; shadows redraw every other frame on the low preset; film grain and lens fringing are off there too. On a first visit the laboratory watches six seconds of play and drops a preset if the machine cannot hold it. Every start checks that the renderer is really drawing by rendering once into an off-screen target and reading it: WebGPU that comes back blank falls back to WebGL 2 by itself, and WebGPU that renders is recorded as verified on that machine.
+A benchmark (Settings, or F9) runs a fixed sequence of stages and reports average and 1% low frame rates, suggests a preset and offers the result as text to copy. Object and body pooling: removing an object parks its mesh and body, and the next spawn reuses the pair with a fresh collision shape, measured at 0.061 ms against 0.166 ms, which takes a 40-fragment break from about 6.6 ms to 2.8 ms. Curved shapes have two levels of detail; shadows redraw every other frame on the low preset; film grain and lens fringing are off there too. On a first visit the laboratory watches six seconds of play and drops a preset if the machine cannot hold it. Every start checks that the renderer is really drawing by rendering once into an off-screen target and reading it: WebGPU that comes back blank falls back to WebGL 2 by itself, and WebGPU that renders is recorded as verified on that machine.
 
 Measured and not changed: Havok already sleeps resting bodies well (a 200-body step costs 2.47 ms while they settle and 0.10 ms once they have), so there was nothing worth tuning there.
 
@@ -44,6 +44,11 @@ Not done: frame rates on the target laptop. Everything above was measured either
 A fifth environment in the open: 400 x 400 m of terrain with a road loop, a lake, ramps and a tower. Two vehicles with simulated suspension and tyre grip, a winch, ropes, cannons, charges, buttons and relays, and three optional goals. Sky, sun and haze follow a time of day; the four rooms keep their own light, bounds and limits, and the 350-object limit is unchanged.
 
 Left out on purpose: multiplayer. Known limits: a vehicle cannot break; each wheel is one ray, so it can clip a sharp edge before climbing it; tyres grip ice like tarmac; the winch rope passes through whatever is between its ends; leaves and grass do not collide; the player walks along the lake bed instead of swimming.
+
+## Phase 9 - Demolition District (complete)
+A sixth environment: a twelve-storey block, a 40 m chimney, a truss bridge and a house, all of which carry their own weight and collapse when they no longer can. Delayed charges, a stress view, dust, rumble, a slow-motion replay, three goals, a benchmark stage. This map has its own object limit; the other five keep 350.
+
+Left out on purpose: a drivable crane, furnished interiors, load analysis of the user's own welds. Known limits are listed under Physics conventions in the architecture notes.
 
 ## Target-hardware budget (working numbers, still to be confirmed on the target laptop)
 - 60 FPS at 1080p on the medium preset with up to 250 dynamic bodies.

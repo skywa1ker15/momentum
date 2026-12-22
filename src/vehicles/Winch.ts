@@ -3,10 +3,12 @@ import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { CreateTube } from "@babylonjs/core/Meshes/Builders/tubeBuilder";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
+import type { PhysicsMotionType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import type { Scene } from "@babylonjs/core/scene";
 import { CONFIG } from "../core/config";
 import type { PhysicsWorld } from "../physics/PhysicsWorld";
+import type { AddLoad } from "../structures/StructureSystem";
 import { RigidState } from "./RigidState";
 import type { SimVehicle } from "./SimVehicle";
 import { DRIVE, TUNING, WINCH } from "./tuning";
@@ -19,6 +21,8 @@ interface Hold {
   vehicle: SimVehicle;
   body: PhysicsBody;
   anchor: RigidState;
+  /** Motion type the anchor was read with. */
+  movable: PhysicsMotionType;
   /** Name of the anchor's node: object bodies are recycled, and a recycled one is a different object. */
   name: string;
   /** Where the rope is tied, in the anchor's frame. */
@@ -57,8 +61,23 @@ export class Winch {
     });
   }
 
+  /** Called with the body about to be tied to. */
+  onHook: ((body: PhysicsBody) => void) | null = null;
+  /** Pull in the rope, N. */
+  private tension = 0;
+
   get attached(): boolean {
     return this.hold !== null;
+  }
+
+  /** The body the rope is tied to. */
+  get hooked(): PhysicsBody | null {
+    return this.hold?.body ?? null;
+  }
+
+  /** Reports the pull of the rope on what it is tied to, as of the last step. */
+  ropeLoad(add: AddLoad): void {
+    if (this.hold && this.tension > 0) add(this.hold.body, this.tie, this.dir.scale(-this.tension));
   }
 
   /** Length of rope paid out, m; 0 when not attached. */
@@ -78,10 +97,11 @@ export class Winch {
     if (!hit) return false;
     const distance = Vector3.Distance(hook, hit.point);
     if (distance > reach) return false;
+    this.onHook?.(hit.body);
     const node = hit.body.transformNode;
     const rotation = node.rotationQuaternion ?? Quaternion.FromEulerVector(node.rotation);
     const local = hit.point.subtract(node.position).applyRotationQuaternionInPlace(Quaternion.Inverse(rotation));
-    this.hold = { vehicle, body: hit.body, anchor: new RigidState().bind(hit.body), name: node.name, local };
+    this.hold = { vehicle, body: hit.body, anchor: new RigidState().bind(hit.body), movable: hit.body.getMotionType(), name: node.name, local };
     this.rope = Math.max(CONFIG.vehicles.winch.minLength, distance);
     this.rate = 0;
     vehicle.wake();
@@ -150,11 +170,17 @@ export class Winch {
   }
 
   private pull(dt: number): void {
+    this.tension = 0;
     const h = this.hold;
     if (!h) return;
     if (!this.anchorAlive(h)) {
       this.release();
       return;
+    }
+    // A part of a building can come loose while the rope is on it.
+    if (h.body.getMotionType() !== h.movable) {
+      h.movable = h.body.getMotionType();
+      h.anchor.bind(h.body);
     }
     const { minLength, reach } = CONFIG.vehicles.winch;
     const a = this.endOnVehicle(h.vehicle, this.hook);
@@ -181,6 +207,7 @@ export class Winch {
     const allowed = (stretch > 0 ? -WINCH.stiffness * stretch : -stretch) / dt;
     if (parting <= allowed) return;
     const impulse = Math.min(WINCH.maxTension * dt, (parting - allowed) / (car.mobility(a, this.dir) + load.mobility(b, this.dir)));
+    this.tension = impulse / dt;
     car.push(this.dir, impulse, a);
     load.push(this.dir, -impulse, b);
     car.flush();

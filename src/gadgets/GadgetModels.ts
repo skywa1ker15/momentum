@@ -9,6 +9,7 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
 import { CONFIG } from "../core/config";
+import { DelayTag } from "./DelayTag";
 import { BUTTON, CANNON, CHANNELS } from "./tuning";
 import type { GadgetKind } from "./types";
 
@@ -16,7 +17,7 @@ type Shape = "box" | "cylinder" | "sphere";
 type Finish = "metal" | "dark" | "olive" | "flash" | "glow";
 type Triple = readonly [number, number, number];
 
-/** The parts of a gadget that move or light up. All hang below `node`, which is never attached to an object. */
+/** The parts of a gadget that move or light up. All but the tag hang below `node`, which is never attached to an object. */
 export interface GadgetModel {
   node: TransformNode;
   /** Charge and relay: indicator. */
@@ -26,6 +27,8 @@ export interface GadgetModel {
   /** Cannon: pitches about its pivot and slides back on firing. */
   barrel: TransformNode | null;
   flash: InstancedMesh | null;
+  /** Charge: shows its delay. Neither shared nor below `node`, so it is moved and disposed with the charge. */
+  tag: DelayTag | null;
 }
 
 const FINISHES: Record<Exclude<Finish, "glow" | "flash">, { color: Triple; metallic: number; roughness: number }> = {
@@ -47,7 +50,7 @@ export class GadgetModels {
   /** `floor`: the mounting surface faces up, so a button stands on a post instead of a plate. */
   build(name: string, kind: GadgetKind, channel: number, floor: boolean): GadgetModel {
     const node = new TransformNode(name, this.scene);
-    const model: GadgetModel = { node, lamp: null, cap: null, barrel: null, flash: null };
+    const model: GadgetModel = { node, lamp: null, cap: null, barrel: null, flash: null, tag: null };
     const part = (shape: Shape, finish: Finish, size: Triple, at: Triple, parent = node) => {
       const mesh = this.source(shape, finish, channel).createInstance(`${name}-${finish}`);
       mesh.isPickable = false;
@@ -63,6 +66,7 @@ export class GadgetModels {
         part("box", "glow", [0.035, 0.084, 0.174], [0.07, 0.041, 0]);
         part("box", "dark", [0.08, 0.03, 0.1], [0, 0.09, 0]);
         model.lamp = part("sphere", "glow", [0.035, 0.035, 0.035], [0, 0.11, 0]);
+        model.tag = DelayTag.create(name, channel, this.scene);
         break;
       case "relay":
         part("box", "metal", [0.2, 0.09, 0.2], [0, 0.045, 0]);

@@ -82,6 +82,8 @@ export interface SandboxObject {
   generation: number;
   /** Last values applied to the engine. Change them only through ObjectFactory.setProps. */
   props: PhysicalProps;
+  /** Held still as part of a standing structure. Change it only through ObjectFactory.setAnchored. */
+  anchored: boolean;
 }
 
 interface Parked {
@@ -139,10 +141,15 @@ export function primitiveVolume(kind: PrimitiveKind, size: Vector3): number {
 export class ObjectFactory {
   /** Limits of the world the objects live in. The app sets it from the environment. */
   bounds: WorldBounds = { radius: CONFIG.limits.worldRadius, ceiling: CONFIG.limits.worldCeiling, killY: CONFIG.limits.killPlaneY };
+  /** Most objects allowed at once. The app sets it from the environment. */
+  maxObjects: number = CONFIG.limits.maxObjects;
   readonly onSpawned: Array<(o: SandboxObject) => void> = [];
   readonly onRemoved: Array<(o: SandboxObject) => void> = [];
   /** Raised after an object's mesh and body were recreated (material change). Receives the old mesh. */
   readonly onRebuilt: Array<(o: SandboxObject, oldMesh: InstancedMesh) => void> = [];
+
+  /** Raised before an object is woken: something is about to change or move it. */
+  readonly onWake: Array<(o: SandboxObject) => void> = [];
 
   private readonly objects = new Map<number, SandboxObject>();
   private readonly sources = new Map<string, Mesh>();
@@ -165,7 +172,7 @@ export class ObjectFactory {
   }
 
   get atLimit(): boolean {
-    return this.objects.size >= CONFIG.limits.maxObjects;
+    return this.objects.size >= this.maxObjects;
   }
 
   /** How many spawns so far reused a parked body instead of making one. For tests and the HUD. */
@@ -190,7 +197,7 @@ export class ObjectFactory {
     const { mesh, props } = built;
     if (opts.linearVelocity) built.body.setLinearVelocity(opts.linearVelocity);
 
-    const obj: SandboxObject = { id, kind: opts.kind, mesh, shape: built.shape, body: built.body, size: size.clone(), materialId, generation: opts.generation ?? 0, props };
+    const obj: SandboxObject = { id, kind: opts.kind, mesh, shape: built.shape, body: built.body, size: size.clone(), materialId, generation: opts.generation ?? 0, props, anchored: false };
     if (opts.props) this.setProps(obj, opts.props);
     this.objects.set(id, obj);
     for (const cb of this.onSpawned) cb(obj);
@@ -223,7 +230,8 @@ export class ObjectFactory {
       gravityFactor: keep.gravityFactor,
       isStatic: keep.isStatic,
     });
-    if (!keep.isStatic) {
+    if (obj.anchored) obj.body.setMotionType(PhysicsMotionType.STATIC);
+    else if (!keep.isStatic) {
       obj.body.setLinearVelocity(lin);
       obj.body.setAngularVelocity(ang);
     }
@@ -369,9 +377,20 @@ export class ObjectFactory {
         obj.body.setLinearVelocity(Vector3.Zero());
         obj.body.setAngularVelocity(Vector3.Zero());
       }
-      obj.body.setMotionType(p.isStatic ? PhysicsMotionType.STATIC : PhysicsMotionType.DYNAMIC);
+      obj.body.setMotionType(p.isStatic || obj.anchored ? PhysicsMotionType.STATIC : PhysicsMotionType.DYNAMIC);
     }
     this.wake(obj);
+  }
+
+  /**
+   * Holds an object still as part of a standing structure, or lets it go. Unlike
+   * props.isStatic this is not the user's setting: blasts and blows still reach the object.
+   */
+  setAnchored(obj: SandboxObject, anchored: boolean): void {
+    if (obj.anchored === anchored) return;
+    obj.anchored = anchored;
+    if (!obj.props.isStatic) obj.body.setMotionType(anchored ? PhysicsMotionType.STATIC : PhysicsMotionType.DYNAMIC);
+    if (!anchored) this.wake(obj);
   }
 
   /** Copies an object (shape, size, material, properties) at an offset. Null at the object limit. */
@@ -388,8 +407,15 @@ export class ObjectFactory {
 
   /** Brings a sleeping body back into the simulation (needed after gravity or property changes). */
   wake(obj: SandboxObject): void {
-    if (obj.props.isStatic) return;
+    for (const cb of this.onWake) cb(obj);
+    if (obj.props.isStatic || obj.anchored) return;
     obj.body.applyImpulse(Vector3.ZeroReadOnly as Vector3, obj.mesh.position);
+  }
+
+  /** Wakes an object that is about to be moved. False if it is held in place. */
+  loosen(obj: SandboxObject): boolean {
+    this.wake(obj);
+    return !obj.props.isStatic && !obj.anchored;
   }
 
   wakeAll(): void {

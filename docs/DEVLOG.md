@@ -1,5 +1,24 @@
 # Development log
 
+## 2026-12-22 - Phase 9: Demolition District
+
+**Implemented:** a sixth environment with four buildings that carry their own weight. A static load analysis (rigid members, elastic joints, conjugate gradients spread over steps) says which joints are overloaded; those fail, the load moves on, and whatever loses its last path to the ground becomes ordinary rigid bodies joined by constraints. Charges with a delay each, a stress view (`O`), dust, rumble and ground shake, a slow-motion replay (`L`), three goals, a Collapse stage in the benchmark. Rubble at rest is locked in place until something disturbs it.
+
+**Found while testing:**
+
+- *A road slab stayed in the air with the truck on it.* It had come to rest on girders that were still up, was locked there as rubble, and nothing told it when the girders went. Now anything that starts to move from rest, or is let go by its building, frees what leans on it.
+- *A bridge that would not fall.* Wedged between its ledges it acted as an arch. One end now stands on a rocker bearing.
+- *The chimney fell about 45 degrees from where the goal wanted it.* Its walls each take in one of their two corners, so with one wall gone it goes over the corner that opened. That holds on all four sides, so the goal's zone and the chimney's place were changed, not the physics. With two charges, placed up to a quarter of a metre off, it won the goal in 24 trials of 24; once in the browser suite a 12.7 m stump was left.
+- *The heap never came to rest.* Eighty seconds after the block fell, rubble was still locking, breaking and freeing itself at 5 ms a step. Three causes, all of them a load taken for a blow: a locked stone was let go by the weight resting on it; the push that separates two overlapping stones was shared out as if one had hit the other, which threw both; and a locked stone broke under its load, because the engine reports no contact with what holds it up. A blow now counts only as far as the speed something came with, or as a sudden change of load, and rubble no longer evicts other rubble to break further. The same heap is at 1.3 ms after a minute.
+- *The replay showed a falling slab in place of the building, or a roof in front of the camera.* Small releases no longer count as a collapse, and a blocked line of sight now weighs more when a shot is chosen.
+- *The house was never in danger* at 15 m from the block. At 6 m stray rubble chipped it whatever one did. At 7.5 m the plan decides, with some luck: six charges under the far half spared it in 11 trials of 13, three under the farthest row in 2 of 6, and blowing the near half row by row, nearest first, in none of three. Fewer charges is the bolder plan.
+
+**Measured** in headless Chromium on the development container, per 1/60 s step: standing 0.3 ms; block falling, with 900 objects, mean 3 to 7 ms and p95 up to 13 ms. With 1100 objects the peak was about a quarter higher, so the limit is 900.
+
+Tests: 285 unit, browser checks for the menu and tools, the Proving Grounds and the District (`npm run e2e`).
+
+**Open:** frame rates on the target laptop, WebGPU in this environment, and how the rumble sounds on real speakers. The block always comes down nearly straight; only the chimney can be steered.
+
 ## 2026-12-22 - Phase 8: Proving Grounds
 
 ### Implemented

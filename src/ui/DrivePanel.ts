@@ -22,10 +22,14 @@ export interface DriveReadout {
   winch: number | null;
 }
 
+/** Every goal there is. Which of them an environment has is up to ChallengeSystem.available(). */
 export const GOALS: ReadonlyArray<{ id: ChallengeId; name: string; what: string }> = [
   { id: "lap", name: "Timed lap", what: "Drive through every gate, starting at the blue one." },
   { id: "jump", name: "Longest jump", what: "Take off from a ramp and land on your wheels." },
   { id: "demolition", name: "Demolition", what: "Flatten the tower with as few charges as you can." },
+  { id: "block", name: "Tower block", what: "Bring it down inside the marked ground. Spare the house next door." },
+  { id: "chimney", name: "Mill chimney", what: "Fell it into the marked zone. It falls over the corner you open." },
+  { id: "bridge", name: "Truss bridge", what: "Drop the span with as few charges as you can." },
 ];
 
 /** Speed readout, the prompt under the crosshair, the current goal and the list of goals. */
@@ -40,7 +44,11 @@ export class DrivePanel {
   private readonly goalDetail: HTMLElement;
   private readonly goalBest: HTMLElement;
   private readonly list: HTMLElement;
-  private readonly bests = new Map<ChallengeId, HTMLElement>();
+  private readonly listTitle: HTMLElement;
+  private readonly listHint: HTMLElement;
+  private readonly rows = new Map<ChallengeId, { row: HTMLElement; key: HTMLElement; best: HTMLElement }>();
+  private readonly noGoalKey: HTMLElement;
+  private shown: readonly ChallengeId[] = [];
   private readonly prompt: HTMLElement;
 
   constructor(parent: HTMLElement) {
@@ -56,16 +64,21 @@ export class DrivePanel {
     this.goalBest = el("div", "goal-best", this.goal);
 
     this.list = el("div", "panel goal-list", parent);
-    el("div", "goal-list-title", this.list).textContent = "Goals";
-    GOALS.forEach((g, i) => {
-      const row = el("div", "goal-row", this.list);
-      el("kbd", "", row).textContent = String(i + 1);
+    this.listTitle = el("div", "goal-list-title");
+    this.listTitle.textContent = "Goals";
+    for (const g of GOALS) {
+      const row = el("div", "goal-row");
+      const key = el("kbd", "", row);
       const text = el("div", "goal-row-text", row);
       el("div", "goal-row-name", text).textContent = g.name;
       el("div", "goal-row-what", text).textContent = g.what;
-      this.bests.set(g.id, el("div", "goal-row-best", row));
-    });
-    el("div", "goal-list-hint", this.list).innerHTML = "<kbd>4</kbd> no goal <kbd>J</kbd> close";
+      this.rows.set(g.id, { row, key, best: el("div", "goal-row-best", row) });
+    }
+    const hint = (this.listHint = el("div", "goal-list-hint"));
+    this.noGoalKey = el("kbd", "", hint);
+    hint.append(" no goal ");
+    el("kbd", "", hint).textContent = "J";
+    hint.append(" close");
 
     this.prompt = el("div", "use-prompt", parent);
   }
@@ -92,10 +105,24 @@ export class DrivePanel {
     return this.list.classList.contains("visible");
   }
 
-  /** Opens the list, showing each goal's best result, or closes it with null. */
+  /** The goals on the open list, in the order they are numbered from 1. The number after the last is "no goal". */
+  get goals(): readonly ChallengeId[] {
+    return this.listOpen ? this.shown : [];
+  }
+
+  /** Opens the list with these goals, in this order, and the best result of each. Null closes it. */
   setList(bests: ReadonlyMap<ChallengeId, string | null> | null): void {
     this.list.classList.toggle("visible", bests !== null);
-    for (const [id, e] of this.bests) put(e, bests?.get(id) ?? "—");
+    if (!bests) return; // the rows stay as they are while the list fades
+    this.shown = [...bests.keys()];
+    const rows = this.shown.map((id, i) => {
+      const { row, key, best } = this.rows.get(id)!;
+      put(key, String(i + 1));
+      put(best, bests.get(id) ?? "—");
+      return row;
+    });
+    put(this.noGoalKey, String(rows.length + 1));
+    this.list.replaceChildren(this.listTitle, ...rows, this.listHint);
   }
 
   /** What E would do right now. `channel` colours the dot for gadgets. */

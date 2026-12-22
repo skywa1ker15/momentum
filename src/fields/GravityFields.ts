@@ -136,7 +136,7 @@ export class GravityFields {
   private apply(): void {
     if (this.fields.length === 0) return;
     for (const obj of this.factory.all) {
-      if (obj.props.isStatic) continue;
+      if (obj.props.isStatic || obj.anchored) continue;
       const com = obj.body.getObjectCenterWorld();
       this.accelerationAt(com, obj.props.gravityFactor, this.acc);
       if (this.acc.lengthSquared() < 1e-8) continue;

@@ -60,4 +60,19 @@ export const BUTTON = {
 };
 
 /** Visual only: how often the lamp on an idle charge blinks, s, and for how much of that time it is lit. */
-export const LAMP = { period: 1.4, duty: 0.35 };
+export const LAMP = {
+  period: 1.4,
+  duty: 0.35,
+  /** Once triggered it blinks with this share of the time left as its period, within these limits, s. */
+  armed: { share: 0.2, slowest: 0.7, fastest: 0.1 },
+};
+
+/** Visual only: the tag that shows a charge's delay. It turns towards the viewer. Metres, and pixels of its texture. */
+export const TAG = {
+  width: 0.4,
+  height: 0.18,
+  /** Off the surface, far enough not to cut into it when seen from the side, and above a charge on a wall. */
+  standoff: 0.22,
+  lift: 0.19,
+  pixels: [256, 115] as readonly [number, number],
+};

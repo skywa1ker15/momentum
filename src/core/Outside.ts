@@ -38,7 +38,7 @@ export class Outside {
     this.lake?.dispose();
     this.lake = null;
     this.sky.applyEnvironment(env);
-    if (outdoor) this.lake = new LakeSurface(this.app.scene, outdoor);
+    if (outdoor?.lake) this.lake = new LakeSurface(this.app.scene, outdoor.lake, outdoor.heightAt);
     const cam = this.app.camera;
     // Rooms need the near plane close; across a valley that would cost depth precision.
     cam.minZ = outdoor ? 0.12 : 0.05;

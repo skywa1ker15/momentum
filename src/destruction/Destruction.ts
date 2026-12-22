@@ -56,15 +56,21 @@ export function breakThreshold(obj: SandboxObject, otherHardness: number, intens
  */
 export class DestructionSystem {
   readonly stats: DestructionStats = { fractures: 0, bondsBroken: 0 };
+  /** For systems that keep track of pieces. Called before onFracture. */
+  readonly onSplit: Array<(parent: SandboxObject, fragments: readonly SandboxObject[]) => void> = [];
   onFracture: ((parent: SandboxObject, fragments: SandboxObject[], point: Vector3) => void) | null = null;
   /** Raised after each step for every body whose contacts changed its velocity by more than 1 m/s. `direction` is the unit net impulse. */
   onImpact: ((obj: SandboxObject, deltaV: number, direction: Vector3, point: Vector3 | null) => void) | null = null;
+  /** Raised for every blow of more than 1 m/s, before it is judged. */
+  onBlow: ((obj: SandboxObject, deltaV: number) => void) | null = null;
   /** Index into CONFIG.destruction.levels. */
   level: number = CONFIG.destruction.defaultLevel;
 
   private readonly pending = new Map<number, PendingFracture>();
   private readonly contacts = new Map<number, StepImpact>();
   private readonly lastDeltaVs = new Map<number, number>();
+  /** What rests on each object that is held in place, as the smoothed contact impulse of a step, N s. */
+  private borne = new Map<number, Vector3>();
   private readonly rng: () => number;
 
   constructor(
@@ -139,6 +145,7 @@ export class DestructionSystem {
     const deltaV = impulse / obj.props.mass;
     if (deltaV < 1) return; // resting and sliding contacts
 
+    this.onBlow?.(obj, deltaV);
     for (const joint of this.joints.jointsOf(obj)) {
       if (joint.breakSpeed !== null && deltaV > joint.breakSpeed / intensity) {
         this.joints.remove(joint);
@@ -152,20 +159,34 @@ export class DestructionSystem {
     if (!queued || deltaV > queued.deltaV) this.pending.set(obj.id, { obj, deltaV, point: point?.clone() ?? null });
   }
 
+  /** Breaks an object that was squeezed rather than struck, at the end of the current or next step. */
+  crush(obj: SandboxObject, point: Vector3 | null): void {
+    const threshold = breakThreshold(obj, 0, this.intensity);
+    if (threshold !== null && !this.pending.has(obj.id)) this.pending.set(obj.id, { obj, deltaV: threshold * CONFIG.destruction.crushScatter, point: point?.clone() ?? null });
+  }
+
   /** Judges the step's contacts, then fractures everything queued. */
   process(): void {
     this.lastDeltaVs.clear();
     if (this.contacts.size > 0) {
       const impacts = [...this.contacts.values()];
       this.contacts.clear();
+      const borne = new Map<number, Vector3>();
       for (const c of impacts) {
         if (!this.factory.has(c.obj)) continue; // removed since the contact was recorded
+        if (c.obj.anchored) {
+          // The engine reports no contact between two bodies that cannot move, so nothing cancels the load on this one: only what comes on top of it is a blow.
+          const load = this.borne.get(c.obj.id) ?? Vector3.Zero();
+          borne.set(c.obj.id, Vector3.Lerp(load, c.net, CONFIG.destruction.loadShare));
+          c.net.subtractInPlace(load);
+        }
         const impulse = c.net.length();
         const deltaV = impulse / c.obj.props.mass;
         this.lastDeltaVs.set(c.obj.id, deltaV);
-        if (deltaV > 1) this.onImpact?.(c.obj, deltaV, c.net.scale(1 / impulse), c.point);
+        if (impulse > 0 && deltaV > 1) this.onImpact?.(c.obj, deltaV, c.net.scale(1 / impulse), c.point);
         this.registerImpact(c.obj, impulse, c.point, c.hardness);
       }
+      this.borne = borne;
     }
     if (this.pending.size === 0) return;
     const queue = [...this.pending.values()];
@@ -187,9 +208,10 @@ export class DestructionSystem {
     let pieces = Math.round(c.basePieces * Math.cbrt(volume / 0.2) * Math.sqrt(this.intensity) * (obj.generation === 0 ? 1 : 0.6));
     pieces = Math.min(c.maxPieces, Math.max(2, pieces));
 
-    // Object budget: drop the oldest debris first, then settle for fewer pieces.
-    let room = CONFIG.limits.maxObjects - (this.factory.count - 1);
-    if (room < pieces) {
+    // Object budget: drop the oldest debris first, then settle for fewer pieces. Rubble does not make room for
+    // itself: what it drops was holding other rubble up, which falls and breaks in turn, and a heap never comes to rest.
+    let room = this.factory.maxObjects - (this.factory.count - 1);
+    if (room < pieces && obj.generation === 0) {
       for (const d of this.factory.debris()) {
         if (room >= pieces) break;
         if (d === obj || queued.has(d.id)) continue;
@@ -246,6 +268,7 @@ export class DestructionSystem {
       }
     });
     this.stats.fractures++;
+    for (const cb of this.onSplit) cb(obj, fragments);
     this.onFracture?.(obj, fragments, impact);
   }
 }

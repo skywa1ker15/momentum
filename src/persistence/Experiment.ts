@@ -10,7 +10,9 @@ import { PRIMITIVE_KINDS, type ObjectFactory, type PhysicalProps, type Primitive
 import type { PhysicsWorld } from "../physics/PhysicsWorld";
 import { VEHICLE_KINDS, type SavedVehicle, type VehicleKind } from "../vehicles/types";
 import type { VehicleSystem } from "../vehicles/VehicleSystem";
-import { CHANNEL_COUNT, GADGET_KINDS, type GadgetKind, type SavedGadget } from "../gadgets/types";
+import { CHANNEL_COUNT, GADGET_KINDS, clampDelay, type GadgetKind, type SavedGadget } from "../gadgets/types";
+import { readStructures, type SavedStructures } from "../structures/saved";
+import type { StructureSystem } from "../structures/StructureSystem";
 import type { GadgetSystem } from "../gadgets/GadgetSystem";
 
 export const SAVE_VERSION = 1;
@@ -70,6 +72,7 @@ export interface ExperimentData {
   /** Optional: older saves lack these. */
   vehicles?: SavedVehicle[];
   gadgets?: SavedGadget[];
+  structures?: SavedStructures;
   /** Hour of the day, open-air environments only. */
   timeOfDay?: number;
   /** Where the player stood and looked, and the tool in hand. Optional: older saves lack it. */
@@ -90,6 +93,7 @@ export interface ExperimentSystems {
   destruction: DestructionSystem;
   vehicles?: VehicleSystem;
   gadgets?: GadgetSystem;
+  structures?: StructureSystem;
   /** Looks up a room collider or a vehicle by name, for joints to things that are not objects. */
   roomBody(name: string): PhysicsBody | null;
 }
@@ -143,6 +147,7 @@ export function captureExperiment(sys: ExperimentSystems): ExperimentData {
     water,
     vehicles: sys.vehicles?.capture() ?? [],
     gadgets: sys.gadgets?.capture() ?? [],
+    structures: sys.structures?.capture(),
   };
 }
 
@@ -296,6 +301,7 @@ export function validateExperiment(raw: unknown, knownEnvironments: readonly str
       // Speeds of the motors a relay has switched off, so that switching them on again restores them.
       motorSpeeds: Array.isArray(g.motorSpeeds) && g.motorSpeeds.every(isNum) ? (g.motorSpeeds as number[]) : undefined,
       aim: g.aim === null || g.aim === undefined ? null : direction(g.aim, `${what} aim`),
+      delay: isNum(g.delay) ? clampDelay(g.delay) : undefined,
       host,
     };
   });
@@ -311,6 +317,7 @@ export function validateExperiment(raw: unknown, knownEnvironments: readonly str
     water,
     vehicles,
     gadgets,
+    structures: d.structures === undefined ? undefined : readStructures(d.structures, ids),
     timeOfDay: isNum(d.timeOfDay) ? ((d.timeOfDay % 24) + 24) % 24 : undefined,
     player: readPlayer(d.player),
     tool: typeof d.tool === "string" ? d.tool.slice(0, 20) : undefined,
@@ -370,6 +377,9 @@ export function restoreExperiment(data: ExperimentData, sys: ExperimentSystems):
     byOldId.set(o.id, obj);
     report.objects++;
   }
+
+  // Before the gadgets, which may sit on members, and before the first step, in which a building left loose would start to fall.
+  if (sys.structures && data.structures) sys.structures.restore(data.structures, byOldId);
 
   const toWorld = (position: Vector3, rotation: Quaternion, local: V3) => new Vector3(...local).rotateByQuaternionToRef(rotation, new Vector3()).addInPlace(position);
   for (const j of data.joints) {

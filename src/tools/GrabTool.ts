@@ -1,5 +1,4 @@
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
-import { PhysicsMotionType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import { CONFIG } from "../core/config";
 import type { ObjectFactory, SandboxObject } from "../objects/ObjectFactory";
 import type { PhysicsWorld } from "../physics/PhysicsWorld";
@@ -20,6 +19,8 @@ export class GrabTool {
   held: SandboxObject | null = null;
   holdDistance: number = CONFIG.interaction.holdDistance;
 
+  /** Objects that cannot be moved for now, such as the parts of a standing building. */
+  fixed: (o: SandboxObject) => boolean = () => false;
   private readonly holdPoint = new Vector3();
   /** Angular velocity requested for the held object this step (rad/s), or null to damp its spin. */
   private spin: Vector3 | null = null;
@@ -40,13 +41,13 @@ export class GrabTool {
   target(eye: Vector3, dir: Vector3): SandboxObject | null {
     const hit = this.world.raycast(eye, eye.add(dir.scale(CONFIG.interaction.reach)));
     if (!hit) return null;
-    if (hit.body.getMotionType() !== PhysicsMotionType.DYNAMIC) return null;
-    return this.factory.fromBody(hit.body);
+    const obj = this.factory.fromBody(hit.body);
+    return obj && !obj.props.isStatic && !this.fixed(obj) ? obj : null;
   }
 
   tryGrab(eye: Vector3, dir: Vector3): boolean {
     const obj = this.target(eye, dir);
-    if (!obj) return false;
+    if (!obj || !this.factory.loosen(obj)) return false;
     this.held = obj;
     const c = CONFIG.interaction;
     this.holdDistance = Math.min(c.holdDistanceMax, Math.max(c.holdDistanceMin, Vector3.Distance(eye, obj.mesh.position)));
@@ -76,7 +77,7 @@ export class GrabTool {
   /** Throws the held object, or pushes the targeted one. Returns the object affected. */
   throwOrPush(eye: Vector3, dir: Vector3): SandboxObject | null {
     const obj = this.held ?? this.target(eye, dir);
-    if (!obj) return null;
+    if (!obj || !this.factory.loosen(obj)) return null;
     this.held = null;
     obj.body.applyImpulse(dir.scale(throwImpulse(obj.props.mass)), obj.body.getObjectCenterWorld());
     return obj;

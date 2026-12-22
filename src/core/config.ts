@@ -111,6 +111,8 @@ export const CONFIG = {
     /** Share of the blast that reaches a body hidden behind another object. */
     shieldedFactor: 0.3,
     maxActiveWaves: 6,
+    /** Velocity change (m/s) that gets rubble at rest moving again. */
+    stirSpeed: 0.3,
   },
   water: {
     maxVolumes: 3,
@@ -142,11 +144,48 @@ export const CONFIG = {
     bondFactor: 0.5,
     /** Share of the impact's velocity change that becomes outward scatter of the fragments (modelled, momentum-neutral). */
     scatter: 0.3,
+    /** Crushed members scatter as if hit at this share of their break speed. */
+    crushScatter: 0.25,
     /** Threshold multipliers when the other body is harder / softer than the object hit. */
     harderFactor: 0.8,
     softerFactor: 1.25,
+    /** How fast an object held in place gets used to a load: the share of a change it takes up in a step. */
+    loadShare: 0.25,
     /** Hardness assumed for the room's floor, walls and fixtures (Mohs). */
     worldHardness: 6,
+  },
+  structures: {
+    /** A blow that changes a member's velocity by this much (m/s) knocks it out of the structure, at normal destruction intensity. */
+    knockSpeed: 6,
+    /** Bonds within this share of the worst one fail together; the rest wait for the load to redistribute. */
+    failTogether: 0.85,
+    /** Joints of falling sections see brief peaks that a real joint rides out, so they hold up to this many times their static strength. */
+    linkMargin: 2.5,
+    /** Time over which the forces in those joints are averaged, s. */
+    linkSmoothing: 0.1,
+    /** Time over which loads from contacts are averaged, s. */
+    loadSmoothing: 0.12,
+    /** The structure is analysed again once a load has changed by this much per kg of the member it rests on, N. */
+    loadStep: 0.6,
+    /** Iterations of the first analysis, and bonds visited per step afterwards. */
+    firstSolve: 4000,
+    solveBudget: 24000,
+    /** When rubble is locked in place, and what sets it free. */
+    settling: {
+      /** An object is at rest while it stays within this distance (m) and angle (rad) of where it was. */
+      drift: 0.02,
+      turn: 0.03,
+      /** Seconds at rest before it locks. */
+      after: 0.8,
+      /** Velocity change a contact must give both sides in one step to let a locked object go, m/s. */
+      blow: 0.6,
+      /** Most that an object is taken to bounce back with, as a share of the speed it came with. */
+      bounce: 0.5,
+      /** An object that has shifted this far from where it lay frees what leans on it, m. */
+      shift: 0.06,
+      /** Objects this close are taken to touch, m. */
+      reach: 0.08,
+    },
   },
   vehicles: {
     max: 4,

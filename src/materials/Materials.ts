@@ -4,7 +4,7 @@
  * Hardness (Mohs scale) and breakSpeed drive the destruction system; durability is the
  * relative impact resistance (0..1) shown in the inspector.
  */
-export type MaterialId = "steel" | "wood" | "concrete" | "glass" | "rubber" | "plastic" | "ice" | "elastic";
+export type MaterialId = "steel" | "wood" | "concrete" | "glass" | "rubber" | "plastic" | "ice" | "elastic" | "brick";
 
 export interface MaterialDef {
   id: MaterialId;
@@ -37,7 +37,8 @@ export const MATERIALS: Record<MaterialId, MaterialDef> = {
   plastic: { id: "plastic", name: "Plastic", density: 1050, friction: 0.35, restitution: 0.5, hardness: 2.5, durability: 0.5, breakSpeed: 20, squash: 0.12, look: { color: [0.86, 0.5, 0.12], metallic: 0, roughness: 0.4 } },
   ice: { id: "ice", name: "Ice", density: 917, friction: 0.03, restitution: 0.2, hardness: 1.5, durability: 0.15, breakSpeed: 10, squash: 0, look: { color: [0.8, 0.92, 1.0], metallic: 0, roughness: 0.12, alpha: 0.72 } },
   elastic: { id: "elastic", name: "Elastic", density: 950, friction: 0.8, restitution: 0.95, hardness: 0.5, durability: 1, breakSpeed: null, squash: 0.8, look: { color: [0.45, 0.3, 0.85], metallic: 0, roughness: 0.5 } },
+  brick: { id: "brick", name: "Brick", density: 1900, friction: 0.65, restitution: 0.15, hardness: 3, durability: 0.4, breakSpeed: 8, squash: 0, look: { color: [0.5, 0.22, 0.15], metallic: 0, roughness: 0.92 } },
 };
 
-export const MATERIAL_ORDER: readonly MaterialId[] = ["wood", "steel", "concrete", "glass", "rubber", "plastic", "ice", "elastic"];
+export const MATERIAL_ORDER: readonly MaterialId[] = ["wood", "steel", "concrete", "glass", "rubber", "plastic", "ice", "elastic", "brick"];
 export const DEFAULT_MATERIAL: MaterialId = "wood";

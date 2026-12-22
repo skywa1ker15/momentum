@@ -32,6 +32,9 @@ src/
     LakeSurface.ts        Moving lake surface
     OutdoorMaterials.ts   Ground, road, plants: drawn textures, owned by the environment
     WheelEffects.ts       Dust and marks from sliding tyres
+    CollapseEffects.ts    Dust clouds of a collapse, and how loud it rumbles
+    StressOverlay.ts      Colours the parts of a building by how close they are to failing
+    Replay.ts             Records poses and plays the last collapse back in slow motion, with its own camera
     GoalMarker.ts         Column of light over the next gate
     Effects.ts            VISUAL particle bursts (pooled) and blast shock rings, adaptive budget
   physics/
@@ -45,6 +48,7 @@ src/
     ConstructionZone.ts   Construction Zone (turntable, seesaw, Newton's cradle, sprung platform, parts depot)
     ProvingGrounds.ts     Proving Grounds (road loop, lake, ramps, tower)
     Outdoor.ts            What an open-air environment describes: bounds, ground height, lake, course
+    DemolitionDistrict.ts Demolition District (block, chimney, bridge, house); district/ holds its plan, ground and scenery
     grounds/              Terrain, road and scenery generators (pure and seeded, except Scenery)
     index.ts              Environment registry
   vehicles/
@@ -95,6 +99,13 @@ src/
     LinkTool.ts           Link tool: two-click joints, rope reeling
     GadgetTool.ts         Gadget tool: place / remove gadgets, choose channel
     Selection.ts          Inspected object, contact-impulse tracking
+  structures/
+    StressSolver.ts       Static load analysis: elastic joints between rigid members, solved a little each step
+    strength.ts, bonds.ts Strength of materials as built; joints found from the faces members share
+    StructureSystem.ts    Buildings: loads, failures, release of what has lost its footing, joints of falling parts
+    Settling.ts           Holds rubble at rest still until something disturbs it
+    buildings.ts          Block, chimney, truss bridge, house, as lists of members
+    saved.ts              Their form in a save
   ui/
     Hud.ts, styles.css    DOM overlay (glass panels), control guide, start screen, modes
     Inspector.ts          Live readouts and property / gravity editors
@@ -104,6 +115,8 @@ src/
     format.ts             SI formatting
 tests/                    Vitest suites running real Havok headlessly
 ```
+
+Everything seen and heard of a collapse is wired in `core/Spectacle.ts`, so the simulation never refers to it.
 
 All planned modules now exist.
 
@@ -136,6 +149,7 @@ Nothing is simulated while the menu is open. `PhysicsWorld.step(dt)` remains as 
 
 - `captureExperiment` produces plain data; `validateExperiment` treats its input as untrusted (a picked file or storage contents), checks every field and throws a readable error; `restoreExperiment` rebuilds into an already-loaded, empty environment and reports anything it had to skip.
 - Joints are saved in the bodies' own frames (local pivots and axis), so they are rebuilt exactly whatever the bodies' poses. Joints to the room are saved by the room collider's mesh name and resolved with `LabEnvironment.roomBody`.
+- Buildings are saved as built (each member's original pose and every joint still whole) and which members still stand; loads are worked out again after loading.
 - Object ids are not preserved; references are remapped on load.
 
 ## Physics conventions
@@ -148,6 +162,9 @@ Nothing is simulated while the menu is open. `PhysicsWorld.step(dt)` remains as 
 - Joints are 6-DoF constraints with locked axes: weld locks all six, hinge and motor leave rotation about the joint axis free, ball leaves all rotation free. Collision between the two joined bodies is disabled.
 - Destruction: each step the engine's contact impulses are summed **as vectors** per body; net impulse / mass is the velocity change the contacts imposed. This is step-size independent for resting loads (a block in a stack nets only its own weight x dt), which a sum of magnitudes is not. An object fractures when that velocity change exceeds its material's `breakSpeed`, adjusted for the other body's hardness and the intensity setting. Fracture happens after the step, never inside the contact callback.
 - Fragments tile the parent's volume, conserve its mass, and start with the parent's rigid-body velocity at their position. The extra outward scatter is a model (not derived from the engine) and is made momentum-neutral.
+- Buildings (`structures/`): members of a standing building are held still, so it costs almost nothing. A static analysis works out what every joint carries: members are rigid bodies, joints are elastic patches as large as the faces they share, loads are weight, contacts, wheels and winch ropes. Preconditioned conjugate gradients, warm-started, with a fixed amount of work per step, so a change takes a few steps to spread. Stress across a joint follows beam theory and is judged against compression, tension and shear strength; the worst fail first, then the rest is solved again. A squeezed brittle member is crushed. Members left without a path to the ground become ordinary bodies, still joined by locked constraints; the impulses Havok reports for those are judged by the same strengths, so a falling building breaks up where it is overloaded.
+- What the analysis leaves out: buckling, reinforcement as separate bars, sway and wind, creep, fire, and the user's own welds, which fail as before. Strengths are of the building as a whole (brickwork with its mortar, riveted plates), not of a laboratory sample.
+- Settling (Demolition District only): loose objects at rest for 0.8 s are held still, and let go when a contact changes their velocity by more than 0.6 m/s, when a blast or tool reaches them, or when something they lean on moves. A blow is then shared by mass as if the object had been free, so nothing hits rubble as if it were a wall.
 - Collision callbacks are enabled on every sandbox object (needed for destruction and the inspector's impact readout).
 - Explosions: a front expands at 120 m/s; when it reaches a body the body gets J = i(r) x A through the engine, with i(r) = strength / r^2 tapering to zero at the blast radius and A the area the body presents. Bodies behind static geometry get nothing; bodies behind other objects get 30 %. The impulse is also reported to the destruction system.
 - Water: buoyancy F = -rho V_submerged g at the centre of the immersed part, plus quadratic drag. Floating level therefore equals density / 1000 (tested). The water itself does not flow.

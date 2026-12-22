@@ -11,7 +11,7 @@ import type { ObjectFactory, SandboxObject } from "../objects/ObjectFactory";
 import type { PhysicsWorld } from "../physics/PhysicsWorld";
 import { GadgetModels, type GadgetModel } from "./GadgetModels";
 import { BUTTON, CANNON, CHARGE, LAMP } from "./tuning";
-import { CHANNEL_COUNT, GADGET_KINDS, type GadgetKind, type GadgetSpec, type SavedGadget } from "./types";
+import { CHANNEL_COUNT, GADGET_KINDS, clampDelay, type GadgetKind, type GadgetSpec, type SavedGadget } from "./types";
 
 export interface Gadget {
   readonly id: number;
@@ -22,6 +22,8 @@ export interface Gadget {
   readonly normal: Vector3;
   readonly aim: Vector3 | null;
   readonly host: SandboxObject | null;
+  /** Charges: seconds between the trigger and the blast. 0 for the rest. */
+  readonly delay: number;
   /** Root of its meshes. */
   readonly node: TransformNode;
 }
@@ -37,7 +39,10 @@ interface Mount {
 
 interface Device extends Gadget {
   host: SandboxObject | null;
-  readonly mount: Mount | null;
+  delay: number;
+  mount: Mount | null;
+  /** Triggered charges that have lost their host: how fast they are falling. */
+  fall: Vector3 | null;
   readonly model: GadgetModel;
   /** Cannons only: the static collider. */
   readonly body: PhysicsBody | null;
@@ -48,7 +53,7 @@ interface Device extends Gadget {
   detonateAt: number | null;
   /** Visual only, 1 when just fired or pressed, running down to 0. */
   kick: number;
-  /** Visual only: age of the lamp's blink cycle or of the muzzle flash, s. */
+  /** Visual only: age of the lamp's blink cycle or of the muzzle flash, s. Triggered charges: blink cycles since. */
   clock: number;
 }
 
@@ -87,14 +92,24 @@ function surfaceRotation(normal: Vector3, forward: Vector3): Quaternion {
   return Quaternion.RotationQuaternionFromAxis(Vector3.Cross(normal, z), normal, z);
 }
 
+function mountOn(host: SandboxObject, position: Vector3, normal: Vector3, rotation: Quaternion): Mount {
+  const inverse = Quaternion.Inverse(host.mesh.rotationQuaternion ?? Quaternion.Identity());
+  return {
+    position: position.subtract(host.mesh.position).rotateByQuaternionToRef(inverse, new Vector3()),
+    normal: normal.rotateByQuaternionToRef(inverse, new Vector3()),
+    rotation: inverse.multiply(rotation),
+  };
+}
+
 /**
  * Charges, cannons, buttons and relays, wired together by channel: using a button fires
  * everything else on its channel.
  *
  * A gadget stuck to an object copies that object's transform after every step instead of
  * being parented to its mesh, because the factory hands meshes on to other objects. It goes
- * when its host goes, with one exception: a charge that has already been triggered still
- * goes off where its host was, so a chain is not cut short by its own first blast.
+ * when its host goes, with one exception: a charge that has already been triggered still goes
+ * off, so a sequence is not cut short by its own first blast. Until then it falls and sticks
+ * to whatever it lands on.
  *
  * What a gadget does is simulated: a charge is an ordinary ExplosionSystem blast, a cannon
  * ball is an ordinary sandbox object with a muzzle velocity, a relay drives motor joints.
@@ -118,7 +133,7 @@ export class GadgetSystem {
     private readonly explosions: ExplosionSystem,
   ) {
     this.models = new GadgetModels(scene);
-    world.onAfterStep.add(() => this.afterStep());
+    world.onAfterStep.add((dt) => this.afterStep(dt));
     factory.onRemoved.push((o) => this.hostRemoved(o));
   }
 
@@ -152,17 +167,11 @@ export class GadgetSystem {
     }
 
     const host = spec.host ?? null;
-    let mount: Mount | null = null;
-    if (host) {
-      const inverse = Quaternion.Inverse(host.mesh.rotationQuaternion ?? Quaternion.Identity());
-      mount = {
-        position: position.subtract(host.mesh.position).rotateByQuaternionToRef(inverse, new Vector3()),
-        normal: normal.rotateByQuaternionToRef(inverse, new Vector3()),
-        rotation: inverse.multiply(rotation),
-      };
-    }
+    const mount = host ? mountOn(host, position, normal, rotation) : null;
+    const delay = spec.kind === "charge" ? clampDelay(spec.delay ?? 0) : 0;
+    model.tag?.show(delay);
 
-    const device: Device = { id, kind: spec.kind, channel, position, normal, aim, host, node: model.node, mount, model, body, shapes, readyAt: 0, detonateAt: null, kick: 0, clock: 0 };
+    const device: Device = { id, kind: spec.kind, channel, position, normal, aim, host, delay, node: model.node, mount, fall: null, model, body, shapes, readyAt: 0, detonateAt: null, kick: 0, clock: 0 };
     this.devices.push(device);
     return device;
   }
@@ -173,6 +182,7 @@ export class GadgetSystem {
     const [d] = this.devices.splice(i, 1);
     d.body?.dispose();
     for (const s of d.shapes) s.dispose();
+    d.model.tag?.dispose();
     d.node.dispose(); // and the meshes below it; their materials are shared and stay
   }
 
@@ -180,6 +190,14 @@ export class GadgetSystem {
     for (const d of [...this.devices]) this.remove(d);
     this.stopped.clear();
     this.models.release();
+  }
+
+  /** Sets how long a charge waits once its channel fires. One already triggered keeps its countdown. */
+  setDelay(g: Gadget, seconds: number): void {
+    const d = this.devices.find((x) => x === g);
+    if (d?.kind !== "charge" || d.detonateAt !== null) return;
+    d.delay = clampDelay(seconds);
+    d.model.tag?.show(d.delay);
   }
 
   /**
@@ -226,12 +244,16 @@ export class GadgetSystem {
   /** Fires everything on a channel. Returns how many devices responded. */
   trigger(channel: number): number {
     let count = 0;
-    let armed = 0;
+    /** Charges set off so far, by delay. */
+    const armed = new Map<number, number>();
     const toggled = new Set<number>();
     for (const d of [...this.devices]) {
       if (d.channel !== channel) continue;
       if (d.kind === "charge" && d.detonateAt === null) {
-        d.detonateAt = this.world.simTime + CHARGE.stagger * armed++;
+        const before = armed.get(d.delay) ?? 0;
+        armed.set(d.delay, before + 1);
+        d.detonateAt = this.world.simTime + d.delay + CHARGE.stagger * before;
+        d.clock = 0;
         count++;
       } else if (d.kind === "cannon" && this.fire(d) === "fired") {
         count++;
@@ -254,6 +276,7 @@ export class GadgetSystem {
         aim: d.aim ? [d.aim.x, d.aim.y, d.aim.z] : null,
         host: d.host ? d.host.id : null,
       };
+      if (d.kind === "charge") saved.delay = d.delay;
       if (d.kind === "relay") saved.motorSpeeds = this.motorsOf(d).map((j) => j.motorSpeed || (this.stopped.get(j.id) ?? 0));
       return saved;
     });
@@ -269,7 +292,7 @@ export class GadgetSystem {
     for (const s of saved) {
       const host = s.host === null ? null : objects.get(s.host);
       const usable = GADGET_KINDS.includes(s.kind) && [...s.position, ...s.normal, ...(s.aim ?? [])].every(Number.isFinite);
-      const made = usable && host !== undefined ? this.add({ kind: s.kind, channel: s.channel, position: new Vector3(...s.position), normal: new Vector3(...s.normal), aim: s.aim ? new Vector3(...s.aim) : undefined, host }) : null;
+      const made = usable && host !== undefined ? this.add({ kind: s.kind, channel: s.channel, position: new Vector3(...s.position), normal: new Vector3(...s.normal), aim: s.aim ? new Vector3(...s.aim) : undefined, host, delay: s.delay }) : null;
       if (!made) {
         skipped++;
         continue;
@@ -290,7 +313,8 @@ export class GadgetSystem {
     for (const d of this.devices) {
       const { barrel, flash, cap, lamp } = d.model;
       if (d.host && !d.body) this.follow(d);
-      d.clock += dt;
+      d.model.tag?.follow(d.position, d.normal);
+      d.clock += d.detonateAt === null ? dt : dt / this.blinkPeriod(d.detonateAt);
       if (barrel) {
         d.kick = Math.max(0, d.kick - CANNON.recoilReturn * dt * Math.max(0.15, d.kick));
         const back = CANNON.recoil * d.kick;
@@ -300,14 +324,21 @@ export class GadgetSystem {
         d.kick = Math.max(0, d.kick - BUTTON.release * dt);
         cap.position.y = (standsUp(d.normal) ? BUTTON.postHeight : BUTTON.plateHeight) + 0.025 - BUTTON.travel * Math.min(1, d.kick * 1.5);
       } else if (lamp) {
-        const lit = d.kind === "relay" ? this.motorsOf(d).some((j) => j.motorSpeed !== 0) : d.detonateAt !== null || (d.clock + d.id * 0.37) % LAMP.period < LAMP.period * LAMP.duty;
-        lamp.setEnabled(lit);
+        const idle = () => (d.clock + d.id * 0.37) % LAMP.period < LAMP.period * LAMP.duty;
+        lamp.setEnabled(d.kind === "relay" ? this.motorsOf(d).some((j) => j.motorSpeed !== 0) : d.detonateAt === null ? idle() : d.clock % 1 < 0.5);
       }
     }
   }
 
-  private afterStep(): void {
+  /** The lamp of a triggered charge blinks faster as its time runs out. */
+  private blinkPeriod(detonateAt: number): number {
+    const { share, slowest, fastest } = LAMP.armed;
+    return Math.min(slowest, Math.max(fastest, (detonateAt - this.world.simTime) * share));
+  }
+
+  private afterStep(dt: number): void {
     for (const d of [...this.devices]) {
+      if (d.fall) this.drop(d, d.fall, dt);
       if (!d.host) continue;
       // A cannon is bolted down; it does not ride. If its mount moves away it is gone.
       if (d.body && this.mountDrift(d) > CANNON.mountTolerance) this.remove(d);
@@ -332,8 +363,26 @@ export class GadgetSystem {
   private hostRemoved(obj: SandboxObject): void {
     for (const d of this.devices.filter((x) => x.host === obj)) {
       if (d.detonateAt === null) this.remove(d);
-      else d.host = null;
+      else {
+        d.host = null;
+        d.fall = obj.body.getLinearVelocity();
+      }
     }
+  }
+
+  private drop(d: Device, velocity: Vector3, dt: number): void {
+    velocity.addInPlace(this.world.gravity.scale(dt));
+    const next = d.position.add(velocity.scale(dt));
+    const hit = this.world.raycast(d.position.add(d.normal.scale(CHARGE.standoff)), next);
+    d.position.copyFrom(hit ? hit.point : next);
+    d.node.position.copyFrom(d.position);
+    if (!hit) return;
+    d.fall = null;
+    d.normal.copyFrom(hit.normal);
+    const rotation = surfaceRotation(d.normal, Vector3.Up());
+    d.node.rotationQuaternion = rotation;
+    d.host = this.factory.fromBody(hit.body);
+    d.mount = d.host ? mountOn(d.host, d.position, d.normal, rotation) : null;
   }
 
   /** Copies the host's transform. Allocation-free: runs every step and every frame. */

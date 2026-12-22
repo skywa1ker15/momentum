@@ -317,12 +317,9 @@ describe("destruction under pressure (object budget)", () => {
 
   it("does not fracture an object that another fracture evicted in the same batch", async () => {
     const lab = await createLab();
-    // CONFIG is read-only to the application; a test may narrow a limit to reach a branch.
-    const limits = CONFIG.limits as { maxObjects: number };
-    const realLimit = limits.maxObjects;
     try {
       // Squeeze the object budget so breaking one object has to evict debris to make room.
-      limits.maxObjects = lab.factory.count + 12;
+      lab.factory.maxObjects = lab.factory.count + 12;
       const big = lab.factory.spawn({ kind: "box", material: "glass", size: new Vector3(1.4, 1.4, 1.4), position: new Vector3(-2, 1, 15) })!;
       // Fragments from an earlier break: these are what the budget evicts first.
       const debris = [];
@@ -336,9 +333,8 @@ describe("destruction under pressure (object budget)", () => {
       // queued, and the queue then fractured it through a freed Havok body.
       expect(() => lab.destruction.process()).not.toThrow();
       for (const o of [...lab.factory.all]) expect(() => o.body.getLinearVelocity()).not.toThrow();
-      expect(lab.factory.count).toBeLessThanOrEqual(CONFIG.limits.maxObjects);
+      expect(lab.factory.count).toBeLessThanOrEqual(lab.factory.maxObjects);
     } finally {
-      limits.maxObjects = realLimit;
       lab.dispose();
     }
   });

@@ -6,8 +6,9 @@ import { ChallengeSystem, type ChallengeStatus } from "../src/challenges/Challen
 import { gateCrossing } from "../src/challenges/LapGoal";
 import { RULES, lapTime } from "../src/challenges/rules";
 import { ExplosionSystem } from "../src/effects/Explosions";
-import type { CourseSpec, GateSpec } from "../src/environments/Outdoor";
+import type { CourseSpec, DemolitionJob, GateSpec, JobId } from "../src/environments/Outdoor";
 import type { SandboxObject } from "../src/objects/ObjectFactory";
+import { StructureSystem } from "../src/structures/StructureSystem";
 import type { Vehicle } from "../src/vehicles/types";
 import type { VehicleSystem } from "../src/vehicles/VehicleSystem";
 import { createLab } from "./helpers";
@@ -41,6 +42,7 @@ async function setup(scores = new Map<string, number>()) {
   const tower = (): SandboxObject[] => [0, 1, 2].map((i) => lab.factory.spawn({ kind: "box", material: "wood", size: new Vector3(1, 1, 1), position: new Vector3(0, 0.5 + i, 14) })!);
   const course: CourseSpec = {
     gates: GATES,
+    jobs: [],
     demolition: { center: new Vector3(0, 0, 14), radius: 5, targetHeight: 1.5, charges: 2, standPoint: new Vector3(0, 1, 4), standYaw: 0, build: tower },
   };
   goals.setCourse(course);
@@ -413,7 +415,192 @@ describe("demolition", () => {
   });
 });
 
+/** Two jobs on the same 4 m steel pillar, with a 2 m "house" beside it that has to survive. */
+async function jobSetup() {
+  const lab = await setup();
+  const structures = new StructureSystem(lab.scene, lab.world, lab.factory, lab.destruction);
+  const store = { read: (key: string) => lab.scores.get(key) ?? null, write: (key: string, value: number) => void lab.scores.set(key, value) };
+  const goals = new ChallengeSystem(lab.world, lab.factory, lab.vehicles as unknown as VehicleSystem, lab.explosions, store, structures);
+  const finished: Array<{ status: ChallengeStatus; record: boolean }> = [];
+  goals.onFinish = (status, record) => finished.push({ status, record });
+  const pile = (name: string, x: number, storeys: number) => {
+    const members = Array.from({ length: storeys }, (_, i) => lab.factory.spawn({ kind: "box", material: "steel", size: new Vector3(1, 1, 1), position: new Vector3(x, 0.5 + i, 14) })!);
+    structures.build({ name, members, groundAt: () => 0 });
+  };
+  const job = (id: JobId, zone: DemolitionJob["zone"]): DemolitionJob => ({
+    id,
+    structure: "pillar",
+    center: new Vector3(0, 0, 14),
+    targetHeight: 3.5,
+    charges: 3,
+    zone,
+    protects: ["house"],
+    standPoint: new Vector3(0, 1, 4),
+    standYaw: 0,
+    rebuild: () => {
+      for (const name of ["pillar", "house"]) structures.demolish(name);
+      pile("pillar", 0, 4);
+      pile("house", -6, 2);
+    },
+  });
+  goals.setCourse({ gates: [], demolition: null, jobs: [job("block", { center: new Vector3(0, 0, 14), halfX: 2, halfZ: 2 }), job("chimney", null)] });
+  const pieces = (name: string) => [...lab.factory.all].filter((o) => structures.originOf(o) === name).sort((a, b) => a.mesh.position.y - b.mesh.position.y);
+  /** A blast that harms nothing. */
+  const waste = () => lab.explosions.detonate(new Vector3(0, 8, -20), 0);
+  return { ...lab, structures, goals, finished, pieces, waste };
+}
+
+describe("demolition jobs", () => {
+  it("are won once a real blast has brought the building down and it lies still", async () => {
+    const lab = await jobSetup();
+    lab.goals.start("chimney", lab.ctx);
+    expect(lab.goals.status).toMatchObject({ id: "chimney", state: "running", detail: "3 charges left · 4.0 m standing, get it under 3.5 m", best: null });
+    lab.wait(3);
+    expect(lab.goals.status!.state).toBe("running");
+    lab.explosions.detonate(new Vector3(0.75, 0.5, 14), 2);
+    let highest = 0;
+    for (let i = 0; i < 600 && lab.goals.status!.state === "running"; i++) {
+      highest = Math.max(...lab.pieces("pillar").map((o) => o.body.getLinearVelocity().length()));
+      lab.wait(H);
+    }
+    expect(lab.goals.status).toMatchObject({ state: "won", result: "Down with 1 charge", best: "1 charge" });
+    expect(highest).toBeLessThan(1);
+    expect(lab.finished.length).toBe(1);
+    lab.dispose();
+  });
+
+  it("are not judged while the building is still coming down, not even after the grace time", async () => {
+    const lab = await jobSetup();
+    lab.goals.start("block", lab.ctx);
+    for (let i = 0; i < 3; i++) lab.goals.registerShot();
+    lab.wait(RULES.job.grace - 0.6);
+    expect(lab.goals.status!.detail).toBe("No charges left · 4.0 m standing, get it under 3.5 m · 1 s");
+    lab.world.setGravity(new Vector3(0, -2, 0)); // slow motion
+    lab.factory.remove(lab.pieces("pillar")[0]);
+    lab.wait(0.8);
+    expect(lab.goals.status!.state).toBe("running");
+    expect(lab.goals.status!.detail).toMatch(/^Coming down · 3\.\d m high$/);
+    lab.world.setGravity(new Vector3(0, -9.81, 0));
+    lab.wait(4);
+    expect(lab.goals.status).toMatchObject({ state: "won", result: "Down with 3 charges" });
+    lab.dispose();
+  });
+
+  it("are lost when it still stands, with the height that is left", async () => {
+    const lab = await jobSetup();
+    lab.goals.start("block", lab.ctx);
+    lab.goals.registerShot();
+    lab.wait(RULES.job.grace + 1);
+    expect(lab.goals.status!.state).toBe("running"); // charges are left, no hurry
+    for (let i = 0; i < 2; i++) lab.goals.registerShot();
+    lab.wait(RULES.job.grace - 0.2);
+    expect(lab.goals.status!.state).toBe("running");
+    lab.wait(0.4);
+    expect(lab.goals.status).toMatchObject({ state: "lost", result: "Still 4.0 m standing" });
+    expect(lab.scores.size).toBe(0);
+    lab.dispose();
+  });
+
+  it("count blasts and shots alike, and are lost with one too many", async () => {
+    const lab = await jobSetup();
+    lab.goals.start("block", lab.ctx);
+    lab.waste();
+    lab.waste();
+    lab.wait(0.1);
+    expect(lab.goals.status!.detail).toContain("1 charge left");
+    lab.goals.registerShot();
+    lab.wait(0.1);
+    expect(lab.goals.status!.state).toBe("running");
+    lab.goals.registerShot();
+    lab.wait(0.1);
+    expect(lab.goals.status).toMatchObject({ state: "lost", result: "Too many charges" });
+    lab.dispose();
+  });
+
+  it("are lost as soon as a protected building loses a member", async () => {
+    const lab = await jobSetup();
+    lab.goals.start("block", lab.ctx);
+    lab.waste();
+    lab.wait(0.5);
+    expect(lab.goals.status!.state).toBe("running");
+    const top = lab.pieces("house")[1];
+    lab.destruction.registerImpact(top, top.props.mass * 12, null);
+    lab.wait(0.1);
+    expect(lab.goals.status).toMatchObject({ state: "lost", result: "The house next door was hit" });
+    lab.dispose();
+  });
+
+  it("are lost when too much of the rubble lies outside the zone, judged by what is left of it", async () => {
+    for (const cleared of [false, true]) {
+      const lab = await jobSetup();
+      lab.goals.start("block", lab.ctx);
+      lab.waste();
+      lab.factory.remove(lab.pieces("pillar")[0]);
+      const top = lab.pieces("pillar")[2];
+      lab.destruction.registerImpact(top, top.props.mass * 6.5, null); // knocked off the rest
+      top.body.setLinearVelocity(new Vector3(9, 2, 0));
+      lab.wait(0.8);
+      expect(lab.goals.status!.detail).toContain("33% outside the zone");
+      if (cleared) lab.factory.remove(top);
+      lab.wait(6);
+      expect(lab.goals.status).toMatchObject(cleared ? { state: "won" } : { state: "lost", result: "33% fell outside the zone" });
+      lab.dispose();
+    }
+  });
+
+  it("can be run again after the end, each with its own score", async () => {
+    const lab = await jobSetup();
+    const run = (id: JobId, spent: number) => {
+      lab.goals.start(id, lab.ctx);
+      expect(lab.goals.status!.detail).toContain("3 charges left · 4.0 m standing");
+      expect(lab.pieces("pillar").length).toBe(4);
+      expect(lab.factory.count).toBe(6);
+      lab.wait(0.2);
+      for (let i = 0; i < spent; i++) lab.goals.registerShot();
+      lab.factory.remove(lab.pieces("pillar")[0]);
+      lab.wait(4);
+      expect(lab.goals.status).toMatchObject({ id, state: "won" });
+    };
+    run("block", 2);
+    run("block", 3);
+    run("chimney", 3);
+    run("block", 1);
+    expect(lab.finished.map((f) => f.record)).toEqual([true, false, true, true]);
+    expect([...lab.scores]).toEqual([["block", 1], ["chimney", 3]]);
+    expect(lab.goals.best("bridge")).toBeNull();
+    // A blast still spreading as the run starts neither counts nor strikes the new building.
+    lab.explosions.detonate(new Vector3(0.75, 0.5, 14), 2);
+    lab.goals.start("block", lab.ctx);
+    lab.wait(1);
+    expect(lab.goals.status!.detail).toContain("3 charges left · 4.0 m standing");
+    lab.dispose();
+  });
+
+  it("say so when the building does not fit under the object limit", async () => {
+    const lab = await jobSetup();
+    lab.factory.maxObjects = 6;
+    lab.goals.start("block", lab.ctx);
+    lab.wait(0.1);
+    expect(lab.goals.status).toMatchObject({ state: "lost", result: "Too many objects in the world to build it" });
+    lab.dispose();
+  });
+});
+
 describe("scores and course", () => {
+  it("lists only what the course offers, and starts nothing else", async () => {
+    const lab = await jobSetup();
+    expect(lab.goals.available()).toEqual(["block", "chimney"]);
+    for (const id of ["lap", "jump", "demolition", "bridge"] as const) {
+      lab.goals.start(id, lab.ctx);
+      expect(lab.goals.status).toBeNull();
+    }
+    lab.goals.setCourse(lab.course);
+    expect(lab.goals.available()).toEqual(["lap", "jump", "demolition"]);
+    lab.goals.setCourse(null);
+    expect(lab.goals.available()).toEqual([]);
+    lab.dispose();
+  });
+
   it("treats impossible stored scores as none", async () => {
     for (const junk of [Number.NaN, -5, 0, Number.POSITIVE_INFINITY, "12" as unknown as number]) {
       const lab = await setup(new Map([["lap", junk], ["jump", junk], ["demolition", junk]]));

@@ -3,8 +3,10 @@ import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { CONFIG } from "../src/core/config";
 import { ExplosionSystem } from "../src/effects/Explosions";
 import { type Gadget, GadgetSystem } from "../src/gadgets/GadgetSystem";
-import { BUTTON, CANNON, LAMP } from "../src/gadgets/tuning";
+import { BUTTON, CANNON, CHARGE, LAMP } from "../src/gadgets/tuning";
+import { DELAY } from "../src/gadgets/types";
 import type { SandboxObject } from "../src/objects/ObjectFactory";
+import { captureExperiment, validateExperiment } from "../src/persistence/Experiment";
 import { GadgetTool } from "../src/tools/GadgetTool";
 import { createLab, simulate } from "./helpers";
 
@@ -95,6 +97,137 @@ describe("charges", () => {
     expect(lab.gadgets.all.length).toBe(3);
     simulate(lab.world, 1);
     expect(lab.blasts.length).toBe(3);
+    lab.dispose();
+  });
+});
+
+describe("delays", () => {
+  const spot = (x: number) => new Vector3(x, 0, 14);
+
+  it("fire a channel in order at the right simulated times, whatever the time scale", async () => {
+    for (const scale of [1, 0.25]) {
+      const lab = await setup();
+      lab.world.timeScale = scale;
+      for (const [i, delay] of [1.5, 0, 0.5, 0.5, 0].entries()) lab.gadgets.add({ kind: "charge", channel: 0, position: spot(i), normal: UP, delay });
+      const t0 = lab.world.simTime;
+      expect(lab.gadgets.trigger(0)).toBe(5);
+      simulate(lab.world, 2 / scale);
+      expect(lab.blasts.map((b) => Math.round(b.center.x))).toEqual([1, 4, 2, 3, 0]);
+      for (const [i, due] of [0, CHARGE.stagger, 0.5, 0.5 + CHARGE.stagger, 1.5].entries()) {
+        const late = lab.blasts[i].at - t0 - due;
+        expect(late).toBeGreaterThan(-1e-6);
+        expect(late).toBeLessThan(1 / 60 + 1e-6);
+      }
+      lab.dispose();
+    }
+  });
+
+  it("lose no charge and keep their order when more are due than there are blast slots", async () => {
+    const lab = await setup();
+    const n = CONFIG.explosion.maxActiveWaves * 2;
+    for (let i = 0; i < n; i++) lab.gadgets.add({ kind: "charge", channel: 0, position: spot(-5 + i / 2), normal: UP, delay: i * DELAY.step });
+    lab.gadgets.trigger(0);
+    // Keeps every slot taken until all of them are overdue.
+    const busy = lab.world.onBeforeStep.add(() => {
+      while (lab.explosions.detonate(new Vector3(0, 6, -15), 2)) {}
+    });
+    simulate(lab.world, n * DELAY.step + 0.1);
+    lab.world.onBeforeStep.remove(busy);
+    expect(lab.gadgets.all.length).toBe(n);
+    lab.blasts.length = 0;
+    let most = 0;
+    simulate(lab.world, 1.5, () => {
+      most = Math.max(most, lab.explosions.waves.length);
+    });
+    expect(lab.blasts.map((b) => b.center.x)).toEqual(Array.from({ length: n }, (_, i) => expect.closeTo(-5 + i / 2, 1)));
+    expect(most).toBe(CONFIG.explosion.maxActiveWaves);
+    lab.dispose();
+  });
+
+  it("a triggered charge whose host goes falls, sticks where it lands and still goes off on time", async () => {
+    const lab = await setup();
+    const shelf = lab.factory.spawn({ kind: "box", material: "concrete", size: new Vector3(1, 0.4, 1), position: new Vector3(0, 4, 14), props: { isStatic: true } })!;
+    const below = crate(lab, new Vector3(0, 0.4, 14), "steel");
+    const g = lab.gadgets.add({ kind: "charge", channel: 0, position: new Vector3(0, 4.2, 14), normal: UP, host: shelf, delay: 2 })!;
+    lab.gadgets.trigger(0);
+    simulate(lab.world, 0.5);
+    lab.factory.remove(shelf);
+    simulate(lab.world, 1.3);
+    expect(g.host).toBe(below);
+    expectOnTop(g, below);
+    expect(lab.blasts.length).toBe(0);
+    simulate(lab.world, 0.3);
+    expect(lab.blasts.length).toBe(1);
+    expect(lab.blasts[0].center.y).toBeCloseTo(0.8 + CHARGE.standoff, 2);
+    lab.dispose();
+  });
+
+  it("are set on the charge aimed at, or else on the next one placed", async () => {
+    const lab = await setup();
+    const eye = new Vector3(0, 1.7, 17);
+    const at = (p: Vector3) => p.subtract(eye).normalize();
+    lab.world.step(1 / 60);
+    expect(lab.tool.adjustDelay(eye, at(spot(0)), 3)).toEqual({ target: "next", delay: 0.75 });
+    const g = place(lab, "charge", eye, spot(0))!;
+    expect(g.delay).toBe(0.75);
+    expect(lab.tool.adjustDelay(eye, at(spot(0)), 2)).toEqual({ target: "aimed", delay: 1.25 });
+    expect(lab.tool.delay).toBe(0.75);
+    expect(lab.tool.adjustDelay(eye, at(spot(0)), -99)).toEqual({ target: "aimed", delay: 0 });
+    expect(lab.tool.adjustDelay(eye, UP, 99)).toEqual({ target: "next", delay: DELAY.max });
+    lab.gadgets.setDelay(g, 5);
+    lab.gadgets.trigger(0);
+    lab.gadgets.setDelay(g, 0); // too late
+    expect(g.delay).toBe(5);
+    const button = place(lab, "button", eye, spot(2))!;
+    expect(button.delay).toBe(0);
+    lab.gadgets.setDelay(button, 3);
+    expect(button.delay).toBe(0);
+    lab.dispose();
+  });
+
+  it("survive a save, are optional in one, and nonsense in one is put right", async () => {
+    const lab = await setup();
+    lab.gadgets.add({ kind: "charge", channel: 0, position: spot(0), normal: UP, delay: 3.25 });
+    lab.gadgets.add({ kind: "button", channel: 0, position: spot(2), normal: UP });
+    const systems = { ...lab, environmentId: "lab", roomBody: () => null };
+    const saved = JSON.parse(JSON.stringify(captureExperiment(systems)));
+    expect(saved.gadgets.map((s: { delay?: number }) => s.delay)).toEqual([3.25, undefined]);
+    const read = (delay: unknown) => {
+      const data = validateExperiment({ ...saved, gadgets: [{ ...saved.gadgets[0], delay }] }, ["lab"]);
+      expect(lab.gadgets.restore(data.gadgets!, new Map())).toBe(0);
+      return lab.gadgets.all[0].delay;
+    };
+    expect(read(3.25)).toBe(3.25);
+    expect(read(undefined)).toBe(0);
+    expect(read(1.3)).toBe(1.25);
+    expect(read(-4)).toBe(0);
+    expect(read(1e9)).toBe(DELAY.max);
+    for (const junk of ["2", null, {}, Number.NaN]) expect(read(junk)).toBe(0);
+    lab.gadgets.restore([{ ...saved.gadgets[0], delay: Number.NaN }], new Map());
+    expect(lab.gadgets.all[0].delay).toBe(0);
+    lab.dispose();
+  });
+
+  it("make the lamp blink faster and faster", async () => {
+    const lab = await setup();
+    const g = lab.gadgets.add({ kind: "charge", channel: 0, position: spot(0), normal: UP, delay: 4 })!;
+    const lamp = g.node.getChildMeshes().filter((m) => m.name.endsWith("glow"))[2];
+    const blinks: number[] = [];
+    lab.gadgets.trigger(0);
+    for (let second = 0; second < 4; second++) {
+      let changes = 0;
+      let was = lamp.isEnabled();
+      for (let i = 0; i < 59; i++) {
+        lab.world.step(1 / 60);
+        lab.gadgets.updateVisuals(1 / 60);
+        if (lamp.isEnabled() !== was) changes++;
+        was = lamp.isEnabled();
+      }
+      blinks.push(changes);
+    }
+    expect(blinks[0]).toBeGreaterThan(0);
+    expect(blinks[2]).toBeGreaterThan(blinks[0]);
+    expect(blinks[3]).toBeGreaterThan(blinks[2] * 1.5);
     lab.dispose();
   });
 });

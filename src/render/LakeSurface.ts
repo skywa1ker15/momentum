@@ -8,6 +8,8 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { OutdoorSpec } from "../environments/Outdoor";
 import { mix, type Rgb, seededRandom, smoothstep } from "./skyModel";
 
+type Lake = NonNullable<OutdoorSpec["lake"]>;
+
 /** Spacing of the surface's vertices, m. Colour and opacity follow the depth at each of them. */
 const CELL = 2;
 /** Ground this far above the water has no water over it, m; a cell of margin hides the cut. */
@@ -35,8 +37,8 @@ export class LakeSurface {
   private readonly material: PBRMaterial;
   private readonly ripples: RawTexture[];
 
-  constructor(scene: Scene, outdoor: OutdoorSpec) {
-    this.mesh = waterSheet(scene, outdoor);
+  constructor(scene: Scene, lake: Lake, heightAt: OutdoorSpec["heightAt"]) {
+    this.mesh = waterSheet(scene, lake, heightAt);
     this.mesh.isPickable = false;
 
     const pixels = ripplePixels();
@@ -87,7 +89,7 @@ export class LakeSurface {
 }
 
 /** A flat grid over the lake's rectangle, without the cells that lie wholly under dry ground. */
-function waterSheet(scene: Scene, { lake, heightAt }: OutdoorSpec): Mesh {
+function waterSheet(scene: Scene, lake: Lake, heightAt: OutdoorSpec["heightAt"]): Mesh {
   const nx = Math.max(1, Math.round((lake.halfX * 2) / CELL));
   const nz = Math.max(1, Math.round((lake.halfZ * 2) / CELL));
   const positions: number[] = [];

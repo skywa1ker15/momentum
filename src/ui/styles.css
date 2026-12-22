@@ -143,6 +143,7 @@ kbd {
 .guide-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px 36px; }
 .guide h3 { margin: 0 0 8px; font-size: 12px; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--accent); }
 .guide-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 5px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
+.guide-row .keys { flex: none; }
 .guide-row .action { color: var(--text-dim); font-size: 12px; }
 
 /* --- start overlay ------------------------------------------------------ */
@@ -257,7 +258,7 @@ kbd {
 .material-info { display: flex; flex-direction: column; gap: 3px; padding-bottom: 6px; }
 .material-name { font-size: 12px; font-weight: 500; letter-spacing: 0.08em; }
 .material-info .stat-value { font-size: 12px; color: var(--text-dim); white-space: normal; }
-.swatch-row { display: flex; gap: 7px; padding: 2px 0 4px; }
+.swatch-row { display: flex; flex-wrap: wrap; gap: 7px; padding: 2px 0 4px; }
 .swatch {
   appearance: none; cursor: pointer; width: 22px; height: 22px; padding: 0; background: var(--swatch);
   transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s;
@@ -620,7 +621,7 @@ kbd {
 .dash-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--warn)); transform: scaleX(0.02); transform-origin: left; }
 .dash-winch { color: var(--text-dim); font-size: 12px; }
 .driving .hotbar, .driving .tool-strip, .driving .onboarding, .driving .inspector { opacity: 0 !important; visibility: hidden; }
-.goal-card { top: 66px; left: 50%; transform: translateX(-50%); min-width: 250px; padding: 12px 20px; text-align: center; }
+.goal-card { top: 66px; left: 50%; transform: translateX(-50%); width: max-content; min-width: 250px; padding: 12px 20px; text-align: center; }
 .goal-title { color: var(--accent); font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; }
 .goal-detail { margin: 5px 0 3px; font: 500 16px var(--mono); font-variant-numeric: tabular-nums; }
 .goal-best { color: var(--text-dim); font-size: 12px; }
@@ -631,8 +632,34 @@ kbd {
 .goal-row { display: flex; align-items: center; gap: 14px; padding: 10px 0; border-top: 1px solid var(--border); }
 .goal-row-text { flex: 1; }
 .goal-row-name { font-size: 14px; }
+.goal-list-hint kbd + kbd { margin-left: 14px; }
 .goal-row-what, .goal-list-hint { margin-top: 3px; color: var(--text-dim); font-size: 12.5px; line-height: 1.45; }
 .goal-row-best { font: 500 13px var(--mono); white-space: nowrap; }
 .use-prompt { top: calc(50% + 46px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: rgba(10, 14, 21, 0.72); font-size: 13px; }
 .channel-dot { width: 9px; height: 9px; border-radius: 50%; }
 .submerged::before { content: ""; position: absolute; inset: 0; background: rgba(14, 62, 74, 0.5); }
+
+/* --- demolition: stress view and replay ----------------------------------- */
+.stress-legend, .replay-banner, .replay-hint { position: absolute; opacity: 0; visibility: hidden; transition: opacity var(--t-base) var(--ease-out); }
+.in-play .stress-legend.visible, .edit-mode .stress-legend.visible, .replaying.in-play .replay-banner, .in-play .replay-hint.visible { opacity: 1; visibility: visible; }
+.stress-legend { top: 234px; right: 20px; width: 196px; padding: 10px 14px 9px; }
+.stress-head, .stress-ends { display: flex; justify-content: space-between; align-items: center; color: var(--text-dim); font-size: 12px; }
+.stress-head { letter-spacing: 0.08em; text-transform: uppercase; }
+.stress-ramp { height: 8px; margin: 7px 0 5px; border-radius: 4px; }
+.replay-banner { left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; width: min(460px, calc(100vw - 40px)); padding: 14px 20px; }
+.replay-name { color: var(--accent); font-size: 12px; letter-spacing: 0.22em; text-transform: uppercase; }
+.replay-track { flex: 1; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+.replay-fill { height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+.replay-stop { color: var(--text-dim); font-size: 12px; white-space: nowrap; }
+.replay-hint { right: 20px; bottom: 22px; padding: 8px 12px; border-radius: 999px; color: var(--text-dim); font-size: 12px; }
+/* The picture belongs to the replay: nothing that acts on the world is shown. */
+.replaying .hotbar, .replaying .tool-strip, .replaying .dash, .replaying .use-prompt, .replaying .crosshair, .replaying .target-label, .replaying .replay-hint, .replaying .onboarding, .replaying.in-play .inspector { opacity: 0 !important; visibility: hidden !important; }
+/* Long goals wrap between the inspector and the telemetry. */
+.goal-card { max-width: max(320px, calc(100vw - 740px)); text-wrap: balance; }
+/* No room beside the hotbar: next to the legend, or under it once the first steps are not shown there. */
+@media (max-width: 1180px) {
+  .replay-hint { top: 234px; right: 228px; bottom: auto; }
+}
+@media (max-width: 1000px) {
+  .replay-hint { top: 324px; right: 20px; }
+}

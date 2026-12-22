@@ -51,8 +51,7 @@ await app(() => {
 // --- arrival, through the menu like a player
 for (const h of await page.$$(".menu-tab")) if ((await h.evaluate((e) => e.textContent)) === "Environments") await h.click();
 await sleep(350);
-const cards = await page.$$(".env-card");
-await cards.at(-1).click();
+for (const c of await page.$$(".env-card")) if ((await c.evaluate((e) => e.textContent)).includes("Proving Grounds")) await c.click();
 await page.waitForFunction(() => window.__momentum.environment.id === "proving-grounds" && window.__momentum.mode === "play", { timeout: 60000 });
 await sleep(1500);
 check("the Proving Grounds open from the menu, with two vehicles and working gadgets", await app(() => { const a = window.__momentum; return a.vehicles.all.length === 2 && a.gadgets.all.length === 6 && a.factory.count > 70; }));

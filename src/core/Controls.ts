@@ -1,7 +1,6 @@
 import { CONFIG } from "./config";
 import { TOOLS, type App } from "./App";
 import { PRIMITIVE_KINDS } from "../objects/ObjectFactory";
-import { GOALS } from "../ui/DrivePanel";
 
 /** Maps this frame's key and mouse input to actions. Called only while the pointer is locked (play mode). */
 export function handleControls(app: App, dt: number): void {
@@ -60,6 +59,11 @@ export function handleControls(app: App, dt: number): void {
     if (input.wasPressed("Mouse2")) app.gadgetTool.removeAimed(eye, dir);
     if (input.wheel !== 0) app.gadgetTool.cycleKind(input.wheel);
     if (input.wasPressed("KeyV")) app.gadgetTool.cycleChannel();
+    if (input.wasPressed("KeyG")) {
+      const back = input.isDown("ShiftLeft") || input.isDown("ShiftRight");
+      const { target, delay } = app.gadgetTool.adjustDelay(eye, dir, back ? -1 : 1);
+      app.hud.toast(target === "aimed" ? `This charge fires after ${delay} s` : `Next charge fires after ${delay} s`);
+    }
   } else if (app.tool === "hand") {
     if (input.wasPressed("Mouse0") && app.grab.tryGrab(eye, dir)) app.hud.onboarding.complete("grab");
     if (input.wasReleased("Mouse0")) app.grab.release();
@@ -87,11 +91,12 @@ export function handleShared(app: App): void {
   const input = app.input;
   if (input.wasPressed("KeyJ")) app.toggleGoals();
   if (app.hud.drive.listOpen) {
-    GOALS.forEach((g, i) => {
-      if (input.wasPressed(`Digit${i + 1}`)) app.startGoal(g.id);
-    });
-    if (input.wasPressed("Digit4")) app.startGoal(null);
+    // The number after the last goal stands for no goal.
+    const goals = [...app.hud.drive.goals, null];
+    const chosen = goals.findIndex((_, i) => input.wasPressed(`Digit${i + 1}`));
+    if (chosen >= 0) app.startGoal(goals[chosen]);
   }
+  if (input.wasPressed("KeyO")) app.spectacle.toggleStress();
   if (input.wasPressed("KeyK") && app.environment.outdoor) {
     const back = input.isDown("ShiftLeft") || input.isDown("ShiftRight");
     app.setTimeOfDay(Math.round(app.outside.sky.time) + (back ? -1 : 1));

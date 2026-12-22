@@ -90,7 +90,7 @@ export class JointManager {
 
   constructor(
     private readonly scene: Scene,
-    factory: ObjectFactory,
+    private readonly factory: ObjectFactory,
   ) {
     factory.onRemoved.push((o) => this.removeFor(o));
     // A rebuilt object (material change) has a new body: recreate its joints on the new body.
@@ -172,6 +172,8 @@ export class JointManager {
       this.scene,
     );
     a.body.addConstraint(bBody, constraint);
+    this.factory.wake(a);
+    if (b) this.factory.wake(b);
 
     const joint: Joint = {
       id: this.nextId++,
