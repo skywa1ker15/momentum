@@ -16,6 +16,8 @@ src/
   core/
     App.ts                Composition root and frame loop; player-facing actions
     Controls.ts           Maps play-mode input to actions
+    Driving.ts            The player behind a wheel: input, body, camera, winch, engine sound
+    Outside.ts            VISUAL sky, lake, grass and headlights while the environment is open to the air
     MenuController.ts     Connects the menu to the app (saves, files, settings)
     config.ts             Tuning constants, limits, graphics quality presets
     Settings.ts           User settings: load, sanitise, save (browser storage)
@@ -26,6 +28,11 @@ src/
     RenderPipeline.ts     Tone mapping, bloom, FXAA/MSAA, glow, reflection probe, selection box
     VectorOverlay.ts      Velocity / force arrows drawn from engine values
     FieldVisuals.ts       Markers for fields, zones, water volumes, joints, cables and springs
+    Sky.ts, skyModel.ts   Sun, sky dome, haze and light for an hour of the day
+    LakeSurface.ts        Moving lake surface
+    OutdoorMaterials.ts   Ground, road, plants: drawn textures, owned by the environment
+    WheelEffects.ts       Dust and marks from sliding tyres
+    GoalMarker.ts         Column of light over the next gate
     Effects.ts            VISUAL particle bursts (pooled) and blast shock rings, adaptive budget
   physics/
     PhysicsWorld.ts       Havok world: stepping, pause, time scale, gravity, raycast
@@ -36,18 +43,34 @@ src/
     GravityLab.ts         Gravity Laboratory (emitter field, upward column)
     DestructionArena.ts   Destruction Arena (bonded brick wall, wrecking ball, glass panes)
     ConstructionZone.ts   Construction Zone (turntable, seesaw, Newton's cradle, sprung platform, parts depot)
+    ProvingGrounds.ts     Proving Grounds (road loop, lake, ramps, tower)
+    Outdoor.ts            What an open-air environment describes: bounds, ground height, lake, course
+    grounds/              Terrain, road and scenery generators (pure and seeded, except Scenery)
     index.ts              Environment registry
+  vehicles/
+    VehicleSystem.ts      SIMULATED vehicles: spawn, enter and leave, recover, save
+    SimVehicle.ts         One vehicle: suspension, tyre friction, drive, brakes, drag
+    RigidState.ts, tuning.ts  Solver view of a body; the numbers for each vehicle
+    VehicleModel.ts       What a vehicle looks like
+    VehicleCamera.ts      Chase and cockpit cameras
+    Winch.ts              Rope from a vehicle to anything solid
+  gadgets/
+    GadgetSystem.ts       Charges, cannons, buttons and relays, wired by channel
+  challenges/
+    ChallengeSystem.ts    Goals: lap, jump, demolition; rules.ts holds the pure rules
   materials/
     Materials.ts          Physical material presets (density, friction, restitution, hardness, durability)
   fields/
     GravityFields.ts      Point fields (inverse-square) and gravity zones, applied as engine forces
   construction/
-    Joints.ts             Weld / hinge / ball / motor joints (Havok 6-DoF constraints); welds are breakable bonds
+    Joints.ts             Weld / hinge / ball / motor / slider / spring / rope joints (Havok 6-DoF constraints); welds are breakable bonds
   persistence/
     Experiment.ts         Capture, validate and restore an experiment (plain JSON data)
+    Scores.ts             Best results in browser storage
     Storage.ts            Save slots in browser storage, file export / import
   audio/
     SoundEngine.ts        Synthesised sound effects (Web Audio), rate-limited
+    EngineSound.ts        Engine and tyre sound of the driven vehicle
   effects/
     Explosions.ts         SIMULATED blast: pressure front, impulse per presented area, line of sight
     Deformation.ts        VISUAL squash of soft materials, driven by measured impacts
@@ -69,11 +92,13 @@ src/
     GrabTool.ts           Hand tool: target, grab, carry, throw, push
     ForceTool.ts          Force tool: continuous force / impulse at a point on the body
     FieldTool.ts          Field tool: place / remove gravity fields
-    LinkTool.ts           Link tool: two-click joints
+    LinkTool.ts           Link tool: two-click joints, rope reeling
+    GadgetTool.ts         Gadget tool: place / remove gadgets, choose channel
     Selection.ts          Inspected object, contact-impulse tracking
   ui/
     Hud.ts, styles.css    DOM overlay (glass panels), control guide, start screen, modes
     Inspector.ts          Live readouts and property / gravity editors
+    DrivePanel.ts         Speed readout, use prompt, goal card and goal list
     Menu.ts               Main / pause menu: home, environments, experiments, settings
     Onboarding.ts         Getting-started checklist
     format.ts             SI formatting

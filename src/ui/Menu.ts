@@ -231,7 +231,7 @@ export class Menu {
     hintsRow.append(el("span", "setting-label", "Getting-started checklist"), this.action("Show again", () => this.onResetHints?.()));
     set.appendChild(hintsRow);
     const benchRow = el("div", "setting-row");
-    benchRow.append(el("span", "setting-label", "Performance benchmark"), this.action("Run (about 25 s)", () => this.onBenchmark?.()));
+    benchRow.append(el("span", "setting-label", "Performance benchmark"), this.action("Run (about 30 s)", () => this.onBenchmark?.()));
     set.appendChild(benchRow);
     set.appendChild(el("p", "menu-note", "The benchmark replaces what is in the laboratory with a fixed sequence and measures the frame rate, then suggests a preset. Settings are saved in this browser; quality can also be cycled in the lab with F2 and the benchmark started with F9."));
 

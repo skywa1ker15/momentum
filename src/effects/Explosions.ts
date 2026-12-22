@@ -1,4 +1,5 @@
-import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import { CONFIG } from "../core/config";
 import type { ObjectFactory, SandboxObject } from "../objects/ObjectFactory";
 import type { PhysicsWorld } from "../physics/PhysicsWorld";
@@ -13,6 +14,15 @@ export interface BlastWave {
   /** Current radius of the pressure front, m. */
   front: number;
   readonly reached: Set<number>;
+  /** Extra targets already reached. */
+  readonly reachedBodies: Set<PhysicsBody>;
+}
+
+/** A body that is not a sandbox object but still feels blasts, such as a vehicle. */
+export interface BlastTarget {
+  body: PhysicsBody;
+  /** Area it presents to a blast, m^2. */
+  area: number;
 }
 
 /** Area an object presents to a blast, m^2 (orientation-averaged). */
@@ -53,6 +63,8 @@ export class ExplosionSystem {
   onDetonate: ((wave: BlastWave) => void) | null = null;
   level: number = CONFIG.explosion.defaultLevel;
   readonly waves: BlastWave[] = [];
+  /** Bodies outside the factory that blasts also push. Read afresh every step, so the owner may keep changing the list. */
+  extraTargets: readonly BlastTarget[] = [];
 
   constructor(
     private readonly world: PhysicsWorld,
@@ -75,7 +87,7 @@ export class ExplosionSystem {
     if (this.waves.length >= CONFIG.explosion.maxActiveWaves) return null;
     const levels = CONFIG.explosion.levels;
     const [, strength, radius] = levels[Math.min(levels.length - 1, Math.max(0, Math.round(level)))];
-    const wave: BlastWave = { center: center.clone(), strength, radius, startTime: this.world.simTime, front: 0, reached: new Set() };
+    const wave: BlastWave = { center: center.clone(), strength, radius, startTime: this.world.simTime, front: 0, reached: new Set(), reachedBodies: new Set() };
     this.waves.push(wave);
     this.onDetonate?.(wave);
     return wave;
@@ -99,23 +111,44 @@ export class ExplosionSystem {
         wave.reached.add(obj.id);
         this.hit(wave, obj, com, r);
       }
+      for (const target of this.extraTargets) {
+        if (wave.reachedBodies.has(target.body)) continue;
+        const com = centerOfMass(target.body);
+        const r = Vector3.Distance(com, wave.center);
+        if (r > wave.front || r > wave.radius) continue;
+        wave.reachedBodies.add(target.body);
+        this.push(wave, target.body, target.area, com, r);
+      }
       if (wave.front >= wave.radius) this.waves.splice(i, 1);
     }
   }
 
   private hit(wave: BlastWave, obj: SandboxObject, com: Vector3, r: number): void {
-    let impulse = blastImpulsePerArea(wave.strength, wave.radius, r) * presentedArea(obj);
-    if (impulse <= 0) return;
+    const blow = this.push(wave, obj.body, presentedArea(obj), com, r);
+    if (blow) this.destruction?.registerImpact(obj, blow.impulse, blow.point, 10);
+  }
+
+  /** Pushes a body away from the blast. Returns the impulse and where it struck, or null if the body was sheltered. */
+  private push(wave: BlastWave, body: PhysicsBody, area: number, com: Vector3, r: number): { impulse: number; point: Vector3 } | null {
+    let impulse = blastImpulsePerArea(wave.strength, wave.radius, r) * area;
+    if (impulse <= 0) return null;
     const dir = r > 1e-3 ? com.subtract(wave.center).scaleInPlace(1 / r) : Vector3.Up();
 
     // Line of sight from the blast centre
     const hit = this.world.raycast(wave.center, com);
-    if (hit && hit.body !== obj.body) {
-      const blocker = this.factory.fromBody(hit.body);
-      if (!blocker) return; // behind a wall or the floor
+    if (hit && hit.body !== body) {
+      const loose = this.factory.fromBody(hit.body) !== null || this.extraTargets.some((t) => t.body === hit.body);
+      if (!loose) return null; // behind a wall or the floor
       impulse *= CONFIG.explosion.shieldedFactor;
     }
-    obj.body.applyImpulse(dir.scale(impulse), com);
-    this.destruction?.registerImpact(obj, impulse, hit && hit.body === obj.body ? hit.point : com, 10);
+    body.applyImpulse(dir.scale(impulse), com);
+    return { impulse, point: hit && hit.body === body ? hit.point : com };
   }
+}
+
+/** World position of a body's centre of mass, wherever its node's origin is. */
+function centerOfMass(body: PhysicsBody): Vector3 {
+  const node = body.transformNode;
+  const local = body.getMassProperties().centerOfMass ?? Vector3.Zero();
+  return local.applyRotationQuaternion(node.rotationQuaternion ?? Quaternion.FromEulerVector(node.rotation)).addInPlace(node.position);
 }

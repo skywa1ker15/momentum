@@ -1,8 +1,8 @@
 # MOMENTUM
 
-An advanced 3D physics sandbox set in an experimental laboratory. Built with Babylon.js, Havok Physics, TypeScript and Vite.
+An advanced 3D physics sandbox set in an experimental laboratory and on the open ground outside it. Built with Babylon.js, Havok Physics, TypeScript and Vite.
 
-**Status:** Phases 1 to 6 of 7 complete. Remaining: Phase 7, optimisation and release. See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next and [docs/DEVLOG.md](docs/DEVLOG.md) for what was built and tested.
+**Status:** Version 1.1. Phases 1 to 8 complete. Frame rates on the target laptop are still unmeasured. See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next and [docs/DEVLOG.md](docs/DEVLOG.md) for what was built and tested.
 
 ## Run
 
@@ -25,16 +25,19 @@ npm run check      # lint + typecheck + tests + build (what CI runs)
 | Shift, Space | Sprint, jump |
 | 1 2 3, then F | Choose shape, spawn it |
 | M / N | Next / previous material (wood, steel, concrete, glass, rubber, plastic, ice, elastic) |
-| E | Select / deselect the targeted object for inspection |
+| E | Get into a vehicle, press a button or fire a cannon in reach; otherwise select / deselect the targeted object for inspection |
 | C | Duplicate the selected or targeted object |
 | X | Delete the targeted or held object |
-| Q / Shift+Q | Next / previous tool: Hand, Force, Field, Link, Blast |
+| Q / Shift+Q | Next / previous tool: Hand, Force, Field, Link, Blast, Gadget |
 | Hand: hold LMB, scroll, hold T, RMB | Grab and carry, push / pull, turn with the mouse, throw or push |
 | Force: hold LMB, RMB, scroll, V | Continuous force at the aimed point, impulse strike, change magnitude, switch force / torque |
 | Field: LMB, RMB, scroll, V | Place attractor / repulsor / gravity zone / water volume, remove the one aimed at, change type, change strength |
-| Link: LMB then LMB, RMB, scroll | Join an object to another object or the room, remove joints, choose weld / hinge / ball / motor / slider / spring |
+| Link: LMB then LMB, RMB, scroll, hold V | Join an object to another object, a vehicle or the room, remove joints, choose weld / hinge / ball / motor / slider / spring / rope, reel a rope in (Shift+V pays out) |
 | Blast: LMB, scroll | Detonate a charge where you aim, change charge size |
-| F4 | Next environment (Test Chamber, Gravity Laboratory, Destruction Arena, Construction Zone) |
+| Gadget: LMB, RMB, scroll, V | Place a charge / cannon / button / relay, remove the one aimed at, change type, change channel |
+| F4 | Next environment (Test Chamber, Gravity Laboratory, Destruction Arena, Construction Zone, Proving Grounds) |
+| J | Goals: timed lap, longest jump, demolition (Proving Grounds) |
+| K / Shift+K | An hour later / earlier (Proving Grounds; a slider is in edit mode) |
 | Esc | Menu: environments, save / load experiments, settings. The simulation is frozen while it is open |
 | B | Destruction intensity: off, low, normal, high |
 | Tab | Edit mode: frees the mouse to edit properties and world gravity |
@@ -45,9 +48,28 @@ npm run check      # lint + typecheck + tests + build (what CI runs)
 | H | Control guide |
 | F2 | Cycle graphics quality |
 
+### Driving
+
+| Input | Action |
+| --- | --- |
+| W S, A D | Throttle, brake and reverse; steer |
+| Space | Handbrake |
+| C | Chase or cockpit camera |
+| R | Put the vehicle back on its wheels |
+| F | Hook the winch where you aim, or let go |
+| Hold LMB / RMB | Reel the winch in / pay it out |
+| E | Get out |
+
+## Proving Grounds
+
+400 x 400 m of open country: a 920 m road loop round a lake, a paved apron with two ramps and a wall to drive through, and a five-storey tower to bring down. A buggy and a truck stand by the garage.
+
+- **Gadgets** work by channel. A button fires every charge and cannon of its own colour, and switches every motor that carries a relay of that colour.
+- **Goals** are optional: a timed lap through six gates, the longest jump, and flattening the tower with five charges. Best results are kept in the browser.
+
 ## Saving experiments
 
-The menu's Experiments tab has three save slots (stored in the browser) plus export to and import from a `.json` file. A save holds every object, joint, field and water volume with positions, velocities and properties, the gravity setting and the destruction level. Files are validated on import; an invalid file is rejected with a reason and changes nothing.
+The menu's Experiments tab has three save slots (stored in the browser) plus export to and import from a `.json` file. A save holds every object, joint, field, water volume, vehicle and gadget with positions, velocities and properties, the gravity setting and the destruction level. Files are validated on import; an invalid file is rejected with a reason and changes nothing.
 
 ## Simulated vs visual
 
@@ -59,6 +81,10 @@ The menu's Experiments tab has three save slots (stored in the browser) plus exp
 | Fracture, bond breaking | Water surface and volume tint |
 | Blast impulses (pressure front) | Velocity and force arrows, field and joint markers |
 | Water buoyancy and drag | Bloom, glow, fog, reflections, ambient occlusion |
+| Vehicles: a rigid chassis on sprung, damped wheels; tyre grip that runs out; drive, brakes, drag; the winch | Wheels, steering and suspension as drawn; engine sound; skid marks and dust |
+| Ropes (they pull but never push), cannon recoil, charges | Rope sag |
+| The ground, trunks and rocks, each colliding exactly as drawn | Leaves and grass, which nothing collides with; the road and paving, painted a few centimetres above the ground |
+| Lake buoyancy and drag | Lake waves, sky, sun, time of day, haze, headlights |
 | Player body: walking, slopes, jumping, pushing objects | Head bob, landing dip, strafe roll, sprint field of view |
 | — | Ambient dust, light haze, grain, lens fringing, motion blur |
 
@@ -66,7 +92,7 @@ The right-hand column is decoration. Switching any of it off changes how the lab
 
 ## Measuring performance
 
-Press **F9**, or use Settings, to run the benchmark: four fixed stages (an empty room, 150 objects settling, a large blast through them, the arena wall broken apart) with the average and 1% low frame rate for each. It suggests a preset, and offers the result as text to copy.
+Press **F9**, or use Settings, to run the benchmark: five fixed stages (an empty room, 150 objects settling, a large blast through them, the arena wall broken apart, the Proving Grounds) with the average and 1% low frame rate for each. It suggests a preset, and offers the result as text to copy.
 
 ## Graphics presets
 
@@ -77,6 +103,7 @@ Press **F9**, or use Settings, to run the benchmark: four fixed stages (an empty
 | Bloom and glow | off | on | on |
 | Grain and lens fringing | off | on | on |
 | Ambient dust and light haze | off | reduced | full |
+| Grass (Proving Grounds) | off | on | on |
 | Ambient occlusion, motion blur | off | off | on |
 | Shadow map redraw | every 2nd frame | every frame | every frame |
 

@@ -6,7 +6,7 @@ import type { Material } from "@babylonjs/core/Materials/material";
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Color3 } from "@babylonjs/core/Maths/math.color";
 import { PhysicsAggregate } from "@babylonjs/core/Physics/v2/physicsAggregate";
-import { PhysicsShapeType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
+import { PhysicsMotionType, PhysicsShapeType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import type { Scene } from "@babylonjs/core/scene";
 import { CONFIG } from "../core/config";
 import type { MaterialLibrary } from "../render/MaterialLibrary";
@@ -15,7 +15,11 @@ import type { GravityFields } from "../fields/GravityFields";
 import type { JointManager } from "../construction/Joints";
 import type { WaterVolumes } from "../fluids/WaterVolumes";
 import type { SandboxObject } from "../objects/ObjectFactory";
-import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
+import { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
+import type { PhysicsShape } from "@babylonjs/core/Physics/v2/physicsShape";
+import type { VehicleSystem } from "../vehicles/VehicleSystem";
+import type { GadgetSystem } from "../gadgets/GadgetSystem";
+import type { OutdoorSpec, WorldBounds } from "./Outdoor";
 
 export interface EnvironmentContext {
   scene: Scene;
@@ -28,6 +32,9 @@ export interface PopulateContext {
   fields: GravityFields;
   joints: JointManager;
   water: WaterVolumes;
+  /** Absent in tests that only need objects. */
+  vehicles?: VehicleSystem;
+  gadgets?: GadgetSystem;
 }
 
 export interface LightRig {
@@ -49,6 +56,10 @@ export interface LabEnvironment {
   /** World gravity this environment starts with (vertical, m/s^2). */
   readonly gravityY: number;
   readonly lightRig: LightRig;
+  /** Anything beyond these is removed (objects) or brought back (player, vehicles). */
+  readonly bounds: WorldBounds;
+  /** Set for open-air environments, which get a sky, a sun and a horizon instead of lamps. Valid after build(). */
+  readonly outdoor: OutdoorSpec | null;
   /** Static meshes that should cast shadows. */
   readonly shadowCasters: AbstractMesh[];
   /** Static meshes rendered into the reflection probe. */
@@ -80,6 +91,8 @@ export abstract class BaseEnvironment implements LabEnvironment {
   abstract readonly center: Vector3;
   abstract readonly lightRig: LightRig;
   readonly gravityY: number = CONFIG.physics.gravity;
+  readonly bounds: WorldBounds = { radius: CONFIG.limits.worldRadius, ceiling: CONFIG.limits.worldCeiling, killY: CONFIG.limits.killPlaneY };
+  readonly outdoor: OutdoorSpec | null = null;
   readonly shadowCasters: AbstractMesh[] = [];
   readonly staticMeshes: AbstractMesh[] = [];
 
@@ -87,12 +100,18 @@ export abstract class BaseEnvironment implements LabEnvironment {
   private readonly aggregates: PhysicsAggregate[] = [];
   private readonly bodies = new Map<string, PhysicsBody>();
   private readonly sources: Mesh[] = [];
+  private readonly shaped: Array<{ body: PhysicsBody; shape: PhysicsShape }> = [];
 
   abstract build(ctx: EnvironmentContext): void;
   abstract populate(ctx: PopulateContext): void;
 
   dispose(): void {
     for (const a of this.aggregates) a.dispose();
+    for (const { body, shape } of this.shaped) {
+      body.dispose();
+      shape.dispose();
+    }
+    this.shaped.length = 0;
     for (const m of this.staticMeshes) m.dispose();
     for (const m of this.sources) m.dispose();
     this.aggregates.length = 0;
@@ -150,6 +169,16 @@ export abstract class BaseEnvironment implements LabEnvironment {
       }
     }
     return nodes.filter((o): o is SandboxObject => o !== null);
+  }
+
+  /** Collider for a mesh whose shape is not a simple block. Takes ownership of the shape. */
+  protected staticBody(mesh: AbstractMesh, shape: PhysicsShape, friction: number, restitution = 0.1): PhysicsBody {
+    shape.material = { friction, restitution };
+    const body = new PhysicsBody(mesh, PhysicsMotionType.STATIC, false, this.scene);
+    body.shape = shape;
+    this.shaped.push({ body, shape });
+    this.bodies.set(mesh.name, body);
+    return body;
   }
 
   roomBody(name: string): PhysicsBody | null {

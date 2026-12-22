@@ -1,5 +1,25 @@
 # Development log
 
+## 2026-12-22 - Phase 8: Proving Grounds
+
+### Implemented
+- **The map.** 400 x 400 m generated from fixed seeds: hills, a rim that hides the edge, a 920 m road loop (steepest grade 0.12, tightest bend 22 m), a lake, a paved apron with two ramps, a five-storey tower. The collider is the drawn triangle mesh itself, and trunks and rocks collide exactly as drawn. Environments now carry their own bounds; the four rooms and the 350-object limit are unchanged.
+- **Vehicles.** A 750 kg buggy and a 6.5 t truck: a rigid chassis on sprung and damped wheels, tyre grip that runs out, engine, brakes, drag and buoyancy. They are pushed by blasts, can be joined to and roped, and are saved. Chase and cockpit cameras, a winch, synthesised engine sound.
+- **Ropes, cannon, charges, buttons, relays.** Wired by four channels.
+- **Goals.** Timed lap, longest jump, demolition. Best results stay in the browser.
+- **Sky and light.** Time of day drives sun, sky, haze and stars; cascaded sun shadows; a moving lake surface; headlights after dark.
+- **Benchmark** has a fifth stage, outdoors.
+
+### Found while testing
+- Hooking the winch crashed the frame loop in the browser: the camera ray helper needs a Babylon side-effect import that headless tests never miss. The camera direction is now read directly.
+- The first cannonball (0.32 m, 135 kg) bounced off the tower: about 4 m/s of velocity change on a 1.1 t column whose welds need 6. It is now 0.45 m and 375 kg, and a test fires it at the tower.
+- Room shadows had been frozen since 1.0 on the medium and high presets: Babylon counts the shadow refresh rate from 1 and the code passed 0, so the map was drawn once and never again. Fixed, which means medium and high rooms now pay for shadows every frame; earlier benchmark figures do not include that.
+- A save made while driving would have put the player inside the vehicle. They now load standing beside it.
+
+### Open
+- Frame rates on the target laptop are still unmeasured, here and in the rooms. WebGPU outdoors is untested, and nobody has listened to the engine sound.
+- Reflections indoors miss most of the room's geometry (a WebGL feedback error in the probe, present since before this phase). Fixing it would change how the rooms look, so it is left for a decision.
+
 ## 2026-11-26 - Assessment fixes
 
 An audit of the Phase 6 build found 21 problems (3 high, 8 medium, 10 low). This entry records what was done about each.

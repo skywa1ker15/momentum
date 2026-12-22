@@ -15,17 +15,20 @@ function toWorld(obj: SandboxObject, local: Vector3): Vector3 {
   return local.rotateByQuaternionToRef(obj.mesh.rotationQuaternion ?? Quaternion.Identity(), new Vector3()).addInPlace(obj.mesh.position);
 }
 
+/** How far a rope may be shortened below the distance it spans before reel() stops pulling, m. */
+const REEL_SLACK = 0.25;
+
 /**
  * Joins bodies in two clicks: first an object, then another object or the static world.
  * The joint is created at the second point clicked; hinge, motor and slider axes follow the
  * surface normal there (an axle through that point, perpendicular to the surface).
- * A spring runs from the first point clicked to the second.
+ * A spring or rope runs from the first point clicked to the second; a rope starts out taut.
  */
 export class LinkTool {
   kindIndex = 0;
   /** First body picked, waiting for the second click. */
   pending: SandboxObject | null = null;
-  /** Where the first body was clicked, in its own frame (the spring's end on that body). */
+  /** Where the first body was clicked, in its own frame (the end of a spring or rope on that body). */
   private pendingLocal = new Vector3();
 
   constructor(
@@ -68,6 +71,29 @@ export class LinkTool {
     if (obj === a) return { status: "cancelled" };
     const joint = this.joints.create(this.kind, a, hit.body, obj, hit.point, hit.normal, toWorld(a, this.pendingLocal));
     return joint ? { status: "joined", joint } : { status: "limit" };
+  }
+
+  /**
+   * Changes the length of the ropes on the aimed object by `metres` (negative reels in).
+   * Returns the new length of the longest, or null when no rope is aimed at. A load that is
+   * stuck stops the reel, as a slipping winch would: winding on regardless would store up a
+   * limit violation that Havok releases as a violent jerk.
+   */
+  reel(eye: Vector3, dir: Vector3, metres: number): number | null {
+    const hit = this.world.raycast(eye, eye.add(dir.scale(CONFIG.force.reach)));
+    const obj = hit ? this.factory.fromBody(hit.body) : null;
+    let longest: number | null = null;
+    for (const j of obj ? this.joints.jointsOf(obj) : []) {
+      if (j.ropeLength === null) continue;
+      let length = j.ropeLength + metres;
+      if (metres < 0) {
+        const span = Vector3.Distance(this.joints.pivotWorld(j, new Vector3()), this.joints.pivotWorldB(j, new Vector3()));
+        length = Math.min(j.ropeLength, Math.max(length, span - REEL_SLACK));
+      }
+      this.joints.setRopeLength(j, length);
+      longest = Math.max(longest ?? 0, j.ropeLength);
+    }
+    return longest;
   }
 
   /** Cancels a pending link, or removes all joints on the aimed object. Returns the number removed. */

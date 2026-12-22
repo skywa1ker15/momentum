@@ -1,7 +1,7 @@
 {
   "name": "momentum",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "MOMENTUM - advanced 3D physics sandbox (Babylon.js + Havok)",
   "type": "module",
   "scripts": {
@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "lint": "biome lint",
-    "e2e": "node e2e/smoke.mjs",
+    "e2e": "node e2e/smoke.mjs && node e2e/grounds.mjs",
     "check": "npm run lint && npm run typecheck && npm test && npm run build"
   },
   "dependencies": {

@@ -10,16 +10,25 @@ import type { MotionBlurPostProcess } from "@babylonjs/core/PostProcesses/motion
 import { ReflectionProbe } from "@babylonjs/core/Probes/reflectionProbe";
 import { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Camera } from "@babylonjs/core/Cameras/camera";
 import type { Scene } from "@babylonjs/core/scene";
 import type { QualitySettings } from "../core/config";
 import type { LabEnvironment } from "../environments/Environment";
+
+/** How far ambient occlusion reaches, m. In the open there is far more to see than one room. */
+const SSAO_RANGE = { room: 40, outdoor: 90 };
 
 /** Post-processing, glow and image-based reflections. All of this is visual only. */
 export class RenderPipeline {
   private readonly pipeline: DefaultRenderingPipeline;
   private glow: GlowLayer | null = null;
   private probe: ReflectionProbe | null = null;
+  /** The environment the probe was made for; baking it again only needs a new picture. */
+  private probeEnv: LabEnvironment | null = null;
+  /** Meshes drawn around the camera rather than in the world. They are lit by nothing and must not glow. */
+  private skyMeshes: readonly AbstractMesh[] = [];
   private ssao: SSAO2RenderingPipeline | null = null;
   private motionBlur: MotionBlurPostProcess | null = null;
   /** Bumped whenever quality changes, so an import that lands late is discarded. */
@@ -67,21 +76,68 @@ export class RenderPipeline {
     this.pipeline.chromaticAberration.radialIntensity = 0.65;
   }
 
-  /** Renders the static environment once into a cube map used for PBR reflections. */
-  bakeReflections(env: LabEnvironment): void {
+  /**
+   * Renders the static environment once into a cube map used for PBR reflections. In the open
+   * pass the sky's meshes too; call again when the light has changed, and the same probe takes
+   * a new picture. Leaving them out then keeps the ones it has.
+   */
+  bakeReflections(env: LabEnvironment, extraMeshes: readonly AbstractMesh[] = this.probeEnv === env ? this.skyMeshes : []): void {
+    this.setSkyMeshes(extraMeshes);
+    if (env.outdoor && this.probe && this.probeEnv === env) {
+      this.probe.cubeTexture.resetRefreshCounter();
+      return;
+    }
     this.probe?.dispose();
-    const probe = new ReflectionProbe("env-probe", 256, this.scene, true, true);
-    probe.position.copyFrom(env.center);
-    probe.position.y = 2.2;
-    for (const m of env.staticMeshes) probe.renderList?.push(m);
+    const probe = env.outdoor ? this.skyProbe() : this.roomProbe(env);
     probe.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
     this.scene.environmentTexture = probe.cubeTexture;
-    this.scene.environmentIntensity = 0.9;
+    this.scene.environmentIntensity = env.outdoor ? 1 : 0.9;
     this.probe = probe;
+    this.probeEnv = env;
+    if (this.ssao) this.ssao.maxZ = this.ssaoRange;
     // The first capture can happen before every shader is compiled; capture again once the scene is ready.
     this.scene.executeWhenReady(() => {
       if (this.probe === probe) probe.cubeTexture.resetRefreshCounter();
     });
+  }
+
+  private roomProbe(env: LabEnvironment): ReflectionProbe {
+    const probe = new ReflectionProbe("env-probe", 256, this.scene, true, true);
+    probe.position.copyFrom(env.center);
+    probe.position.y = 2.2;
+    for (const m of env.staticMeshes) probe.renderList?.push(m);
+    return probe;
+  }
+
+  /**
+   * The sky and nothing else. One probe stands in for reflections across the whole map, so a
+   * tree or a hill in it would show in every surface wherever that surface is. Leaving them
+   * out is truer, and cheap enough to repeat as the sun moves. The sky's lower half is
+   * already coloured like the ground.
+   */
+  private skyProbe(): ReflectionProbe {
+    const probe = new ReflectionProbe("env-probe", 256, this.scene, true, true, true);
+    probe.renderList?.push(...this.skyMeshes);
+    // The sky travels with the camera, so the picture has to be taken from its centre.
+    probe.cubeTexture.onBeforeBindObservable.add(() => {
+      if (this.skyMeshes.length > 0) probe.position.copyFrom(this.skyMeshes[0].position);
+    });
+    return probe;
+  }
+
+  private setSkyMeshes(meshes: readonly AbstractMesh[]): void {
+    for (const m of this.skyMeshes) this.glow?.removeExcludedMesh(m as Mesh);
+    this.skyMeshes = meshes;
+    this.excludeSkyFromGlow();
+  }
+
+  /** The sky is drawn as emissive colour, which the glow layer would smear over the whole view. */
+  private excludeSkyFromGlow(): void {
+    for (const m of this.skyMeshes) this.glow?.addExcludedMesh(m as Mesh);
+  }
+
+  private get ssaoRange(): number {
+    return this.probeEnv?.outdoor ? SSAO_RANGE.outdoor : SSAO_RANGE.room;
   }
 
   applyQuality(q: QualitySettings): void {
@@ -95,6 +151,7 @@ export class RenderPipeline {
     if (q.glow && !this.glow) {
       this.glow = new GlowLayer("glow", this.scene, { mainTextureRatio: 0.5, blurKernelSize: 32 });
       this.glow.intensity = 0.45;
+      this.excludeSkyFromGlow();
     } else if (!q.glow && this.glow) {
       this.glow.dispose();
       this.glow = null;
@@ -125,7 +182,7 @@ export class RenderPipeline {
       ssao.radius = 1.1;
       ssao.totalStrength = 0.9;
       ssao.samples = 12;
-      ssao.maxZ = 40;
+      ssao.maxZ = this.ssaoRange;
       ssao.expensiveBlur = false;
       ssao.base = 0.05;
       this.ssao = ssao;

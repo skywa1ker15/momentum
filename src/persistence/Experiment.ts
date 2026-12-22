@@ -8,6 +8,10 @@ import type { WaterVolumes } from "../fluids/WaterVolumes";
 import { MATERIALS, type MaterialId } from "../materials/Materials";
 import { PRIMITIVE_KINDS, type ObjectFactory, type PhysicalProps, type PrimitiveKind, type SandboxObject } from "../objects/ObjectFactory";
 import type { PhysicsWorld } from "../physics/PhysicsWorld";
+import { VEHICLE_KINDS, type SavedVehicle, type VehicleKind } from "../vehicles/types";
+import type { VehicleSystem } from "../vehicles/VehicleSystem";
+import { CHANNEL_COUNT, GADGET_KINDS, type GadgetKind, type SavedGadget } from "../gadgets/types";
+import type { GadgetSystem } from "../gadgets/GadgetSystem";
 
 export const SAVE_VERSION = 1;
 
@@ -48,6 +52,8 @@ export interface SavedWater {
   position: V3;
   halfExtents: V3;
   density: number;
+  /** Part of the landscape. Absent in older saves. */
+  natural?: boolean;
 }
 
 /** A complete experiment: everything needed to rebuild the dynamic state of an environment. */
@@ -61,13 +67,18 @@ export interface ExperimentData {
   joints: SavedJoint[];
   fields: SavedField[];
   water: SavedWater[];
+  /** Optional: older saves lack these. */
+  vehicles?: SavedVehicle[];
+  gadgets?: SavedGadget[];
+  /** Hour of the day, open-air environments only. */
+  timeOfDay?: number;
   /** Where the player stood and looked, and the tool in hand. Optional: older saves lack it. */
   player?: { position: V3; yaw: number; pitch: number };
   tool?: string;
 }
 
 /** Limits applied to values read from a save, so a hand-edited file cannot create an absurd state. */
-export const SAVE_LIMITS = { position: 200, speed: 200, spin: 100, mu: 5000, fieldRadius: 60, extent: 60 };
+export const SAVE_LIMITS = { position: 260, speed: 200, spin: 100, mu: 5000, fieldRadius: 60, extent: 60 };
 
 export interface ExperimentSystems {
   environmentId: string;
@@ -77,7 +88,9 @@ export interface ExperimentSystems {
   fields: GravityFields;
   water: WaterVolumes;
   destruction: DestructionSystem;
-  /** Looks up a room collider by name, for joints to the room. */
+  vehicles?: VehicleSystem;
+  gadgets?: GadgetSystem;
+  /** Looks up a room collider or a vehicle by name, for joints to things that are not objects. */
   roomBody(name: string): PhysicsBody | null;
 }
 
@@ -112,12 +125,12 @@ export function captureExperiment(sys: ExperimentSystems): ExperimentData {
     pivotB: v3(j.localPivotB),
     axisA: v3(j.localAxisA),
     motorSpeed: j.motorSpeed,
-    restLength: j.spring ? j.spring.restLength : null,
+    restLength: j.spring ? j.spring.restLength : j.ropeLength,
   }));
   const fields: SavedField[] = sys.fields.all.map((f) =>
     f.kind === "zone" ? { kind: "zone", position: v3(f.position), halfExtents: v3(f.halfExtents), gravity: v3(f.gravity) } : { kind: f.kind, position: v3(f.position), mu: f.mu, radius: f.radius },
   );
-  const water: SavedWater[] = sys.water.all.map((w) => ({ position: v3(w.position), halfExtents: v3(w.halfExtents), density: w.density }));
+  const water: SavedWater[] = sys.water.all.map((w) => ({ position: v3(w.position), halfExtents: v3(w.halfExtents), density: w.density, natural: w.natural }));
   return {
     version: SAVE_VERSION,
     savedAt: new Date().toISOString(),
@@ -128,6 +141,8 @@ export function captureExperiment(sys: ExperimentSystems): ExperimentData {
     joints,
     fields,
     water,
+    vehicles: sys.vehicles?.capture() ?? [],
+    gadgets: sys.gadgets?.capture() ?? [],
   };
 }
 
@@ -155,6 +170,12 @@ function rotation(v: unknown, what: string): Q4 {
   const q = vec(v, 4, what);
   const len = Math.hypot(q[0], q[1], q[2], q[3]);
   return len < 1e-6 ? [0, 0, 0, 1] : (q.map((c) => c / len) as Q4);
+}
+/** Unit vector; straight up when it has no length. */
+function direction(v: unknown, what: string): V3 {
+  const a = vec(v, 3, what);
+  const len = Math.hypot(a[0], a[1], a[2]);
+  return len < 1e-6 ? [0, 1, 0] : (a.map((c) => c / len) as V3);
 }
 function num(v: unknown, what: string): number {
   if (!isNum(v)) throw new SaveError(`${what} is not a number`);
@@ -243,6 +264,39 @@ export function validateExperiment(raw: unknown, knownEnvironments: readonly str
       position: bounded(w?.position, `Water ${i + 1}`, SAVE_LIMITS.position),
       halfExtents: bounded(w?.halfExtents, `Water ${i + 1}`, SAVE_LIMITS.extent).map(Math.abs) as V3,
       density: isNum(w?.density) ? Math.min(20000, Math.max(1, w.density)) : CONFIG.water.density,
+      natural: w?.natural === true,
+    };
+  });
+  const list = (key: string): unknown[] => (Array.isArray(d[key]) ? (d[key] as unknown[]) : []);
+  const vehicles = list("vehicles").map((raw, i): SavedVehicle => {
+    const v = (raw ?? {}) as Record<string, unknown>;
+    const what = `Vehicle ${i + 1}`;
+    if (!(VEHICLE_KINDS as readonly unknown[]).includes(v.kind)) throw new SaveError(`${what} has an unknown type.`);
+    return {
+      kind: v.kind as VehicleKind,
+      id: num(v.id, `${what} id`),
+      position: bounded(v.position, `${what} position`, SAVE_LIMITS.position),
+      rotation: rotation(v.rotation, `${what} rotation`),
+      linearVelocity: limited(v.linearVelocity, `${what} velocity`, SAVE_LIMITS.speed),
+      angularVelocity: limited(v.angularVelocity, `${what} angular velocity`, SAVE_LIMITS.spin),
+    };
+  });
+  if (new Set(vehicles.map((v) => v.id)).size !== vehicles.length) throw new SaveError("Two vehicles share an id.");
+  const gadgets = list("gadgets").map((raw, i): SavedGadget => {
+    const g = (raw ?? {}) as Record<string, unknown>;
+    const what = `Gadget ${i + 1}`;
+    if (!(GADGET_KINDS as readonly unknown[]).includes(g.kind)) throw new SaveError(`${what} has an unknown type.`);
+    const host = g.host === null || g.host === undefined ? null : num(g.host, `${what} host`);
+    if (host !== null && !ids.has(host)) throw new SaveError(`${what} is attached to a missing object.`);
+    return {
+      kind: g.kind as GadgetKind,
+      channel: Math.min(CHANNEL_COUNT - 1, Math.max(0, Math.floor(num(g.channel, `${what} channel`)))),
+      position: bounded(g.position, `${what} position`, SAVE_LIMITS.position),
+      normal: direction(g.normal, `${what} normal`),
+      // Speeds of the motors a relay has switched off, so that switching them on again restores them.
+      motorSpeeds: Array.isArray(g.motorSpeeds) && g.motorSpeeds.every(isNum) ? (g.motorSpeeds as number[]) : undefined,
+      aim: g.aim === null || g.aim === undefined ? null : direction(g.aim, `${what} aim`),
+      host,
     };
   });
   return {
@@ -255,6 +309,9 @@ export function validateExperiment(raw: unknown, knownEnvironments: readonly str
     joints,
     fields,
     water,
+    vehicles,
+    gadgets,
+    timeOfDay: isNum(d.timeOfDay) ? ((d.timeOfDay % 24) + 24) % 24 : undefined,
     player: readPlayer(d.player),
     tool: typeof d.tool === "string" ? d.tool.slice(0, 20) : undefined,
   };
@@ -283,6 +340,13 @@ export function restoreExperiment(data: ExperimentData, sys: ExperimentSystems):
   const report: RestoreReport = { objects: 0, joints: 0, skipped: 0 };
   sys.world.setGravity(new Vector3(0, data.gravityY, 0));
   sys.destruction.setLevel(data.destructionLevel);
+
+  // Vehicles first: ropes may be tied to them.
+  if (sys.vehicles) {
+    const saved = data.vehicles ?? [];
+    sys.vehicles.restore(saved);
+    report.skipped += Math.max(0, saved.length - sys.vehicles.all.length);
+  }
 
   const byOldId = new Map<number, SandboxObject>();
   for (const o of data.objects) {
@@ -321,7 +385,7 @@ export function restoreExperiment(data: ExperimentData, sys: ExperimentSystems):
     const axis = new Vector3(...j.axisA).rotateByQuaternionToRef(rotA, new Vector3());
     const nodeB = bBody.transformNode;
     const pivotB = toWorld(nodeB.position, nodeB.rotationQuaternion ?? Quaternion.Identity(), j.pivotB);
-    const joint = sys.joints.create(j.kind, a, bBody, b ?? null, j.kind === "spring" ? pivotB : anchorA, axis, anchorA, j.restLength ?? undefined);
+    const joint = sys.joints.create(j.kind, a, bBody, b ?? null, j.kind === "spring" || j.kind === "rope" ? pivotB : anchorA, axis, anchorA, j.restLength ?? undefined);
     if (!joint) {
       report.skipped++;
       continue;
@@ -335,7 +399,8 @@ export function restoreExperiment(data: ExperimentData, sys: ExperimentSystems):
     if (!made) report.skipped++;
   }
   for (const w of data.water) {
-    if (!sys.water.add(new Vector3(...w.position), new Vector3(...w.halfExtents), w.density)) report.skipped++;
+    if (!sys.water.add(new Vector3(...w.position), new Vector3(...w.halfExtents), w.density, w.natural)) report.skipped++;
   }
+  if (sys.gadgets) report.skipped += sys.gadgets.restore(data.gadgets ?? [], byOldId);
   return report;
 }

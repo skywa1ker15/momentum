@@ -52,6 +52,8 @@ export interface InspectorImpacts {
 export class Inspector {
   onPropChange: ((change: Partial<PhysicalProps>) => void) | null = null;
   onGravityChange: ((y: number) => void) | null = null;
+  /** Hour of the day, 0..24. Shown only in open-air environments. */
+  onTimeOfDay: ((hours: number) => void) | null = null;
   onDuplicate: (() => void) | null = null;
   onDelete: (() => void) | null = null;
   onDeselect: (() => void) | null = null;
@@ -70,6 +72,8 @@ export class Inspector {
   private readonly staticToggle: HTMLInputElement;
   private readonly gravityInput: HTMLInputElement;
   private readonly gravityValue: HTMLElement;
+  private readonly timeInput: HTMLInputElement;
+  private readonly timeValue: HTMLElement;
   private readonly materialInfo: HTMLElement;
   private readonly swatches = new Map<MaterialId, HTMLButtonElement>();
   private readonly jointRow: HTMLElement;
@@ -212,6 +216,16 @@ export class Inspector {
     const presets = el("div", "inspector-actions");
     for (const [name, g] of CONFIG.gravity.presets) presets.appendChild(this.button(name, () => this.onGravityChange?.(g)));
     world.appendChild(presets);
+    const tRow = el("label", "slider-row time-row");
+    this.timeValue = el("span", "stat-value", "");
+    this.timeInput = el("input");
+    this.timeInput.type = "range";
+    this.timeInput.min = "0";
+    this.timeInput.max = "23.9";
+    this.timeInput.step = "0.1";
+    this.timeInput.addEventListener("input", () => this.onTimeOfDay?.(Number(this.timeInput.value)));
+    tRow.append(el("span", "stat-label", "Time of day"), this.timeInput, this.timeValue);
+    world.appendChild(tRow);
     world.appendChild(el("div", "section-label", "Destruction"));
     const levels = el("div", "inspector-actions");
     CONFIG.destruction.levels.forEach(([name], i) => {
@@ -277,6 +291,12 @@ export class Inspector {
   setGravity(y: number): void {
     this.gravityInput.value = String(y);
     this.gravityValue.textContent = `${fixed(y)} m/s²`;
+  }
+
+  setTimeOfDay(hours: number): void {
+    const minutes = Math.round(hours * 60) % 1440;
+    this.timeInput.value = String(hours);
+    this.timeValue.textContent = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
   }
 
   setEditable(editable: boolean): void {

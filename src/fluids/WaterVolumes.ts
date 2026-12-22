@@ -11,6 +11,8 @@ export interface WaterVolume {
   halfExtents: Vector3;
   /** kg/m^3 */
   density: number;
+  /** A lake: part of the landscape, drawn by the scenery and not removable with the field tool. */
+  natural: boolean;
 }
 
 const tmpM = new Matrix();
@@ -74,9 +76,9 @@ export class WaterVolumes {
     return this.volumes.length >= CONFIG.water.maxVolumes;
   }
 
-  add(position: Vector3, halfExtents: Vector3 = new Vector3(...CONFIG.water.halfExtents), density: number = CONFIG.water.density): WaterVolume | null {
+  add(position: Vector3, halfExtents: Vector3 = new Vector3(...CONFIG.water.halfExtents), density: number = CONFIG.water.density, natural = false): WaterVolume | null {
     if (this.atLimit) return null;
-    const v: WaterVolume = { kind: "water", id: this.nextId++, position: position.clone(), halfExtents: halfExtents.clone(), density };
+    const v: WaterVolume = { kind: "water", id: this.nextId++, position: position.clone(), halfExtents: halfExtents.clone(), density, natural };
     this.volumes.push(v);
     this.changed();
     return v;
@@ -101,6 +103,7 @@ export class WaterVolumes {
     let best: WaterVolume | null = null;
     let bestT = maxDistance;
     for (const v of this.volumes) {
+      if (v.natural) continue;
       let tMin = 0;
       let tMax = bestT;
       let hit = true;

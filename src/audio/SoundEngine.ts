@@ -99,6 +99,15 @@ export class SoundEngine {
     this.burst(Math.min(1, strength) * distanceGain(distance) * 0.4, 0.35, "bandpass", 1400);
   }
 
+  /**
+   * What a continuous sound needs to build its own nodes: the context, the output that carries
+   * the master volume, and a second of white noise to loop. Null until sound is unlocked.
+   */
+  voice(): { context: AudioContext; output: AudioNode; noise: AudioBuffer } | null {
+    if (!this.ready || !this.ctx || !this.master || !this.noise) return null;
+    return { context: this.ctx, output: this.master, noise: this.noise };
+  }
+
   /** Short interface blip. */
   click(pitch = 880): void {
     if (!this.ready) return;

@@ -1,21 +1,26 @@
 import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
 import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
-import { Quaternion } from "@babylonjs/core/Maths/math.vector";
 import { CreateLineSystem } from "@babylonjs/core/Meshes/Builders/linesBuilder";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
-import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { PhysicsRaycastResult } from "@babylonjs/core/Physics/physicsRaycastResult";
+import type { PhysicsEngine } from "@babylonjs/core/Physics/v2/physicsEngine";
 import type { Scene } from "@babylonjs/core/scene";
 import type { GravityField, GravityFields, PointField, ZoneField } from "../fields/GravityFields";
-import type { JointManager } from "../construction/Joints";
+import { hasTwoEnds, type Joint, type JointManager } from "../construction/Joints";
 import type { WaterVolume, WaterVolumes } from "../fluids/WaterVolumes";
 import type { MaterialLibrary } from "./MaterialLibrary";
 
 const ATTRACT = new Color3(0.35, 0.85, 1);
 const REPEL = new Color3(1, 0.62, 0.25);
 const ZONE = new Color3(0.68, 0.5, 1);
+
+const ROPE_DIAMETER = 0.045;
+/** Straight pieces a rope is drawn with: enough for a smooth curve, few enough to be free. */
+const ROPE_SEGMENTS = 10;
 
 function circle(center: Vector3, radius: number, axis: 0 | 1 | 2, segments = 48): Vector3[] {
   const pts: Vector3[] = [];
@@ -48,6 +53,13 @@ export class FieldVisuals {
   /** Cable drawn from a joint's pivot to its body when the pivot is far from the body (pendulums). Index-aligned with joints. */
   private readonly cables: (AbstractMesh | null)[] = [];
   private readonly cableSource;
+  /** Segments of each rope, index-aligned with joints. Empty for other joints. */
+  private readonly ropes: AbstractMesh[][] = [];
+  private readonly ropeSource;
+  private readonly down = new Vector3();
+  private readonly from = new Vector3();
+  private readonly to = new Vector3();
+  private readonly rayResult = new PhysicsRaycastResult();
 
   constructor(
     private readonly scene: Scene,
@@ -93,6 +105,13 @@ export class FieldVisuals {
     this.cableSource.material = _materials.structure;
     this.cableSource.isVisible = false;
 
+    const ropeMaterial = new StandardMaterial("mat-rope", scene);
+    ropeMaterial.diffuseColor = new Color3(0.5, 0.38, 0.22);
+    ropeMaterial.specularColor = new Color3(0.05, 0.05, 0.05);
+    this.ropeSource = CreateCylinder("rope-segment", { diameter: ROPE_DIAMETER, height: 1, tessellation: 6 }, scene);
+    this.ropeSource.material = ropeMaterial;
+    this.ropeSource.isVisible = false;
+
     fields.onChange.push(() => this.rebuildFields());
     joints.onChange.push(() => this.rebuildJoints());
   }
@@ -103,6 +122,7 @@ export class FieldVisuals {
     for (let i = 0; i < all.length; i++) {
       this.joints.pivotWorld(all[i], this.tmp);
       this.jointMarkers[i]?.position.copyFrom(this.tmp);
+      if (this.ropes[i]?.length) this.drawRope(all[i], this.ropes[i]);
       const cable = this.cables[i];
       if (cable) {
         // Pendulum cables run from the pivot to the body; springs run between their two ends.
@@ -117,22 +137,71 @@ export class FieldVisuals {
     }
   }
 
+  /**
+   * Places a rope's segments: straight when taut, hanging in a parabola when slack. The curve
+   * is an approximation for display; the constraint only knows the rope's two ends and length.
+   * Expects the pivot on A in `tmp`. Runs every frame, so it reuses its vectors.
+   */
+  private drawRope(joint: Joint, segments: readonly AbstractMesh[]): void {
+    const a = this.tmp;
+    const b = this.joints.pivotWorldB(joint, this.tmpB);
+    const length = joint.ropeLength ?? 0;
+    const span = Vector3.Distance(a, b);
+    // Two straight halves would hang to sqrt(L^2 - c^2) / 2; a curve of the same length hangs a little less.
+    let sag = 0.45 * Math.sqrt(Math.max(0, length * length - span * span));
+    const engine = this.scene.getPhysicsEngine() as PhysicsEngine | null;
+    this.down.set(0, engine && engine.gravity.y > 0 ? 1 : -1, 0);
+    if (engine && sag > ROPE_DIAMETER) {
+      // Let the rope lie on whatever is under its middle instead of sinking through it.
+      Vector3.LerpToRef(a, b, 0.5, this.from);
+      this.down.scaleAndAddToRef(sag, this.to.copyFrom(this.from));
+      engine.raycastToRef(this.from, this.to, this.rayResult);
+      if (this.rayResult.hasHit) sag = Math.max(0, Vector3.Distance(this.from, this.rayResult.hitPointWorld) - ROPE_DIAMETER / 2);
+    }
+    this.from.copyFrom(a);
+    for (let i = 0; i < segments.length; i++) {
+      const t = (i + 1) / segments.length;
+      Vector3.LerpToRef(a, b, t, this.to);
+      this.down.scaleAndAddToRef(4 * sag * t * (1 - t), this.to);
+      const seg = segments[i];
+      Vector3.LerpToRef(this.from, this.to, 0.5, seg.position);
+      const piece = Vector3.Distance(this.from, this.to);
+      seg.scaling.y = piece;
+      if (piece > 1e-5 && seg.rotationQuaternion) {
+        this.to.subtractToRef(this.from, this.from).scaleInPlace(1 / piece);
+        Quaternion.FromUnitVectorsToRef(Vector3.UpReadOnly, this.from, seg.rotationQuaternion);
+      }
+      this.from.copyFrom(this.to);
+    }
+  }
+
   private rebuildJoints(): void {
     for (const m of this.jointMarkers) m.dispose();
     for (const c of this.cables) c?.dispose();
+    for (const rope of this.ropes) for (const s of rope) s.dispose();
+    this.ropes.length = 0;
     this.jointMarkers.length = 0;
     this.cables.length = 0;
     for (const j of this.joints.all) {
       const m = (j.kind === "motor" ? this.motorSource : this.jointSource).createInstance(`joint-${j.id}`);
       m.isPickable = false;
-      if (j.kind === "spring") m.scaling.setAll(0.6);
+      if (hasTwoEnds(j.kind)) m.scaling.setAll(0.6);
       this.jointMarkers.push(m);
       let cable: AbstractMesh | null = null;
-      if (j.kind === "spring" || j.localPivotA.length() > 1.5) {
+      const rope: AbstractMesh[] = [];
+      if (j.kind === "rope") {
+        for (let i = 0; i < ROPE_SEGMENTS; i++) {
+          const seg = this.ropeSource.createInstance(`rope-${j.id}-${i}`);
+          seg.isPickable = false;
+          seg.rotationQuaternion = new Quaternion();
+          rope.push(seg);
+        }
+      } else if (j.kind === "spring" || j.localPivotA.length() > 1.5) {
         cable = this.cableSource.createInstance(`joint-cable-${j.id}`);
         cable.isPickable = false;
       }
       this.cables.push(cable);
+      this.ropes.push(rope);
     }
     this.update();
   }
@@ -140,7 +209,7 @@ export class FieldVisuals {
   private rebuildWater(): void {
     for (const m of this.waterMeshes) m.dispose();
     this.waterMeshes = [];
-    for (const w of this.water?.all ?? []) this.buildWater(w);
+    for (const w of this.water?.all ?? []) if (!w.natural) this.buildWater(w);
   }
 
   private buildWater(w: WaterVolume): void {

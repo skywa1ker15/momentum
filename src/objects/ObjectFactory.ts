@@ -10,6 +10,7 @@ import { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import { PhysicsShapeBox, PhysicsShapeCylinder, PhysicsShapeSphere, type PhysicsShape } from "@babylonjs/core/Physics/v2/physicsShape";
 import type { Scene } from "@babylonjs/core/scene";
 import { CONFIG } from "../core/config";
+import type { WorldBounds } from "../environments/Outdoor";
 import type { MaterialLibrary } from "../render/MaterialLibrary";
 import { DEFAULT_MATERIAL, MATERIALS, type MaterialId } from "../materials/Materials";
 
@@ -136,6 +137,8 @@ export function primitiveVolume(kind: PrimitiveKind, size: Vector3): number {
  * is a GPU instance of it, scaled to size, with its own Havok body.
  */
 export class ObjectFactory {
+  /** Limits of the world the objects live in. The app sets it from the environment. */
+  bounds: WorldBounds = { radius: CONFIG.limits.worldRadius, ceiling: CONFIG.limits.worldCeiling, killY: CONFIG.limits.killPlaneY };
   readonly onSpawned: Array<(o: SandboxObject) => void> = [];
   readonly onRemoved: Array<(o: SandboxObject) => void> = [];
   /** Raised after an object's mesh and body were recreated (material change). Receives the old mesh. */
@@ -453,11 +456,11 @@ export class ObjectFactory {
 
   /** Removes objects that have left the world in any direction. Returns how many were removed. */
   cullOutOfBounds(): number {
-    const L = CONFIG.limits;
+    const L = this.bounds;
     let removed = 0;
     for (const obj of [...this.objects.values()]) {
       const p = obj.mesh.position;
-      if (p.y < L.killPlaneY || p.y > L.worldCeiling || Math.abs(p.x) > L.worldRadius || Math.abs(p.z) > L.worldRadius || !Number.isFinite(p.x + p.y + p.z)) {
+      if (p.y < L.killY || p.y > L.ceiling || Math.abs(p.x) > L.radius || Math.abs(p.z) > L.radius || !Number.isFinite(p.x + p.y + p.z)) {
         this.remove(obj);
         removed++;
       }

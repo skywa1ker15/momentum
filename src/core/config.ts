@@ -148,6 +148,22 @@ export const CONFIG = {
     /** Hardness assumed for the room's floor, walls and fixtures (Mohs). */
     worldHardness: 6,
   },
+  vehicles: {
+    max: 4,
+    /** How close the player must be to get in, m from the bodywork. */
+    enterReach: 2.6,
+    winch: { reach: 30, minLength: 1.5, reelSpeed: 2.5 },
+  },
+  gadgets: {
+    max: 32,
+    /** Placing and aiming distance, m. */
+    reach: 30,
+    /** Using a button or cannon by hand, m. */
+    useReach: 4,
+    /** Cannon ball: steel sphere diameter (m), muzzle speed (m/s), seconds between shots. */
+    cannon: { diameter: 0.45, speed: 48, reload: 0.8 },
+  },
+  rope: { minLength: 0.5, maxLength: 40, reelSpeed: 2 },
   gravity: {
     min: -25,
     max: 25,

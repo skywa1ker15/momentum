@@ -33,6 +33,8 @@ export class PlayerController {
   private readonly cc: PhysicsCharacterController;
   private readonly gravity = new Vector3(0, CONFIG.physics.gravity, 0);
   private wantJump = false;
+  /** Collision masks put aside while riding in a vehicle; null when the body is solid. */
+  private solidMasks: [number, number] | null = null;
   /** Seconds remaining during which ground contact is ignored after a jump launch. */
   private airLock = 0;
 
@@ -74,6 +76,30 @@ export class PlayerController {
     this.cc.setVelocity(Vector3.Zero());
     this.yaw = yaw;
     this.pitch = 0;
+  }
+
+  /**
+   * While driving, the body rides along without touching anything: its capsule leaves every
+   * collision group, so it neither pushes the vehicle from inside nor blocks a wheel ray.
+   */
+  setGhost(on: boolean): void {
+    if (on === (this.solidMasks !== null)) return;
+    const shape = this.cc.shape;
+    if (on) {
+      this.solidMasks = [shape.filterMembershipMask, shape.filterCollideMask];
+      shape.filterMembershipMask = 0;
+      shape.filterCollideMask = 0;
+    } else if (this.solidMasks) {
+      [shape.filterMembershipMask, shape.filterCollideMask] = this.solidMasks;
+      this.solidMasks = null;
+    }
+  }
+
+  /** Moves the body without touching the view angles (used while riding in a vehicle). */
+  carry(position: Vector3, velocity: Vector3): void {
+    this.cc.setPosition(position);
+    this.cc.setVelocity(velocity);
+    this.grounded = false;
   }
 
   /** Advance the character by dt seconds of real time. */

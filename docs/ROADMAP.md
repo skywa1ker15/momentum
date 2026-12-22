@@ -40,6 +40,11 @@ Measured and not changed: Havok already sleeps resting bodies well (a 200-body s
 
 Not done: frame rates on the target laptop. Everything above was measured either in Node with real Havok or in a software-rendered browser at about 8 FPS, so the presets remain estimates until the benchmark is run on the machine itself.
 
+## Phase 8 - Proving Grounds (complete)
+A fifth environment in the open: 400 x 400 m of terrain with a road loop, a lake, ramps and a tower. Two vehicles with simulated suspension and tyre grip, a winch, ropes, cannons, charges, buttons and relays, and three optional goals. Sky, sun and haze follow a time of day; the four rooms keep their own light, bounds and limits, and the 350-object limit is unchanged.
+
+Left out on purpose: multiplayer. Known limits: a vehicle cannot break; each wheel is one ray, so it can clip a sharp edge before climbing it; tyres grip ice like tarmac; the winch rope passes through whatever is between its ends; leaves and grass do not collide; the player walks along the lake bed instead of swimming.
+
 ## Target-hardware budget (working numbers, still to be confirmed on the target laptop)
 - 60 FPS at 1080p on the medium preset with up to 250 dynamic bodies.
 - Hard limits enforced in `config.ts`; raising them requires a measured justification.

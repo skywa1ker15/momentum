@@ -112,6 +112,13 @@ const STAGES: Stage[] = [
       if (t > 4 && t < 4.1) h.detonateAt(new Vector3(-2, 1, 1), LARGE_BLAST);
     },
   },
+  {
+    name: "Outdoors",
+    what: "the Proving Grounds, seen from the start",
+    seconds: 5,
+    settle: 2,
+    setUp: (h) => h.loadEnvironment("proving-grounds"),
+  },
 ];
 
 /** Frame rate at the 1% worst frames (at least one frame). */
@@ -144,7 +151,7 @@ export class Benchmark {
     return this.state !== null;
   }
 
-  /** "Blast 3/4 · 2.1 s", or null when not running. */
+  /** "Blast 3/5 · 2.1 s", or null when not running. */
   get progress(): string | null {
     const s = this.state;
     if (!s) return null;

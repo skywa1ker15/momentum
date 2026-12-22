@@ -127,9 +127,9 @@ export class PhysicsWorld {
     return this.engine.getBodies().length;
   }
 
-  /** Engine raycast against collision geometry. */
-  raycast(from: Vector3, to: Vector3): RayHit | null {
-    this.engine.raycastToRef(from, to, this.rayResult);
+  /** Engine raycast against collision geometry, optionally looking through one body. */
+  raycast(from: Vector3, to: Vector3, ignoreBody?: PhysicsBody): RayHit | null {
+    this.engine.raycastToRef(from, to, this.rayResult, ignoreBody ? { ignoreBody } : undefined);
     const r = this.rayResult;
     if (!r.hasHit || !r.body) return null;
     return {

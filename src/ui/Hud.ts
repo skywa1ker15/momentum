@@ -1,6 +1,7 @@
 import "./styles.css";
 import type { PrimitiveKind } from "../objects/ObjectFactory";
 import { Inspector } from "./Inspector";
+import { DrivePanel } from "./DrivePanel";
 import { Menu, type MenuEnvironment } from "./Menu";
 import { Onboarding } from "./Onboarding";
 import { formatBenchmark, type BenchmarkResult } from "../core/Benchmark";
@@ -29,12 +30,15 @@ const ICONS: Record<PrimitiveKind, string> = {
 
 const CONTROLS: Array<[string, Array<[string, string]>]> = [
   ["Movement", [["W A S D", "Move"], ["Mouse", "Look"], ["Shift", "Sprint"], ["Space", "Jump"]]],
-  ["Objects", [["1 2 3", "Choose shape"], ["M N", "Next / previous material"], ["F", "Spawn chosen shape"], ["E", "Select / deselect for inspection"], ["C", "Duplicate selected or targeted"], ["X", "Delete targeted or held"]]],
+  ["Objects", [["1 2 3", "Choose shape"], ["M N", "Next / previous material"], ["F", "Spawn chosen shape"], ["E", "Use a vehicle, button or cannon in reach; otherwise select for inspection"], ["C", "Duplicate selected or targeted"], ["X", "Delete targeted or held"]]],
   ["Hand tool", [["Hold LMB", "Grab and carry"], ["Scroll", "Push / pull held object"], ["Hold T", "Turn held object with the mouse"], ["RMB", "Throw held / push target"]]],
   ["Force tool", [["Hold LMB", "Apply continuous force (or torque) at the point aimed at"], ["RMB", "Strike with an impulse"], ["Scroll", "Change magnitude"], ["V", "Switch between force and torque"]]],
   ["Field tool", [["LMB", "Place attractor, repulsor, gravity zone or water volume"], ["RMB", "Remove the one aimed at"], ["Scroll", "Change type"], ["V", "Change field strength"]]],
-  ["Link tool", [["LMB LMB", "Join an object to another object or to the room"], ["RMB", "Remove joints on target / cancel"], ["Scroll", "Weld, hinge, ball, motor, slider or spring"]]],
+  ["Link tool", [["LMB LMB", "Join an object to another object or to the room"], ["RMB", "Remove joints on target / cancel"], ["Scroll", "Weld, hinge, ball, motor, slider, spring or rope"], ["V", "Reel in the rope on the target (Shift+V pays out)"]]],
   ["Blast tool", [["LMB", "Detonate a charge where you aim"], ["Scroll", "Charge size"]]],
+  ["Gadget tool", [["LMB", "Place a charge, cannon, button or relay"], ["RMB", "Remove the one aimed at"], ["Scroll", "Change type"], ["V", "Change channel: a button fires everything on its own colour"]]],
+  ["Driving", [["E", "Get in / out"], ["W S A D", "Throttle, brake and reverse, steer"], ["Space", "Handbrake"], ["C", "Chase or cockpit camera"], ["R", "Put the vehicle back on its wheels"], ["F", "Hook / release the winch where you aim"], ["LMB RMB", "Reel the winch in / out"]]],
+  ["Outdoors", [["J", "Goals: lap, jump, demolition"], ["K", "Later in the day (Shift+K earlier)"]]],
   ["Simulation", [["P", "Pause / resume"], ["[  ]", "Slower / faster"], ["R", "Reset experiment"], ["Z", "Undo the last reset or load"], ["F4", "Next environment"], ["B", "Destruction intensity: off, low, normal, high"]]],
   ["Interface", [["Q", "Next tool (Shift+Q previous)"], ["Tab", "Edit mode: free the mouse to edit properties"], ["H", "Toggle this guide"], ["U", "Hide / show the interface"], ["F2", "Cycle graphics quality"], ["Esc", "Menu: environments, save / load, settings"]]],
 ];
@@ -55,6 +59,7 @@ export class Hud {
   private readonly root: HTMLElement;
   readonly menu: Menu;
   readonly onboarding: Onboarding;
+  readonly drive: DrivePanel;
   private readonly toolStrip: HTMLElement;
   private readonly toolPills: HTMLElement[] = [];
   private readonly guide: HTMLElement;
@@ -124,6 +129,7 @@ export class Hud {
     }
     this.root.appendChild(this.toolStrip);
     this.onboarding = new Onboarding(this.root);
+    this.drive = new DrivePanel(this.root);
 
     this.inspector = new Inspector(this.root, environments);
     this.editBanner = el("div", "panel edit-banner", "Edit mode &nbsp;·&nbsp; click the viewport or press <kbd>Tab</kbd> to return &nbsp;·&nbsp; <kbd>Esc</kbd> menu");
@@ -164,6 +170,20 @@ export class Hud {
     this.root.classList.toggle("in-play", mode === "play");
     this.root.classList.toggle("edit-mode", mode === "edit");
     this.inspector.setEditable(mode === "edit");
+  }
+
+  /** Swaps the building tools for the dashboard. */
+  setDriving(on: boolean): void {
+    this.root.classList.toggle("driving", on);
+  }
+
+  setSubmerged(on: boolean): void {
+    this.root.classList.toggle("submerged", on);
+  }
+
+  setOutdoor(on: boolean): void {
+    this.root.classList.toggle("outdoor", on);
+    if (!on) this.drive.setList(null);
   }
 
   setEnvironment(id: string, name: string): void {

@@ -1,14 +1,14 @@
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Physics6DoFConstraint } from "@babylonjs/core/Physics/v2/physicsConstraint";
-import { PhysicsConstraintAxis, PhysicsConstraintMotorType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
+import { PhysicsConstraintAxis, PhysicsConstraintMotorType, PhysicsMotionType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import type { Scene } from "@babylonjs/core/scene";
 import { CONFIG } from "../core/config";
 import { MATERIALS } from "../materials/Materials";
 import type { ObjectFactory, SandboxObject } from "../objects/ObjectFactory";
 
-export type JointKind = "weld" | "hinge" | "ball" | "motor" | "slider" | "spring";
-export const JOINT_KINDS: readonly JointKind[] = ["weld", "hinge", "ball", "motor", "slider", "spring"];
+export type JointKind = "weld" | "hinge" | "ball" | "motor" | "slider" | "spring" | "rope";
+export const JOINT_KINDS: readonly JointKind[] = ["weld", "hinge", "ball", "motor", "slider", "spring", "rope"];
 
 export interface Joint {
   id: number;
@@ -20,10 +20,12 @@ export interface Joint {
   constraint: Physics6DoFConstraint;
   /** Pivot in A's body frame, used to draw the joint marker and to rebuild the joint. */
   localPivotA: Vector3;
-  /** Pivot in B's body frame. Equals the same world point as localPivotA except for springs, whose two ends differ. */
+  /** Pivot in B's body frame. Equals the same world point as localPivotA except for springs and ropes, whose two ends differ. */
   localPivotB: Vector3;
   /** Springs only: rest length (m) and stiffness (N/m). */
   spring: { restLength: number; stiffness: number; damping: number } | null;
+  /** Ropes only: the length at which it goes taut, m. Change it only through setRopeLength. */
+  ropeLength: number | null;
   /** Hinge / motor axis in A's body frame. */
   localAxisA: Vector3;
   /** Motor target, rad/s (motor joints only). */
@@ -56,6 +58,15 @@ export function bondStrength(a: SandboxObject, b: SandboxObject | null): number 
   return weakest === null ? null : weakest * CONFIG.destruction.bondFactor;
 }
 
+/** Springs and ropes run between two separate points; every other joint sits at one. */
+export function hasTwoEnds(kind: JointKind): boolean {
+  return kind === "spring" || kind === "rope";
+}
+
+function clampRope(metres: number): number {
+  return Math.min(CONFIG.rope.maxLength, Math.max(CONFIG.rope.minLength, metres));
+}
+
 /** Any unit vector perpendicular to `v`. */
 function perpendicular(v: Vector3): Vector3 {
   const ref = Math.abs(v.y) < 0.9 ? Vector3.Up() : Vector3.Right();
@@ -70,6 +81,7 @@ function perpendicular(v: Vector3): Vector3 {
  *  motor - a hinge driven towards a target angular velocity with limited torque
  *  slider - translation along one axis only, within a travel limit (a piston)
  *  spring - a damped spring holding two points at their original distance
+ *  rope  - lets two points come together freely but never further apart than its length
  */
 export class JointManager {
   readonly onChange: Array<() => void> = [];
@@ -99,22 +111,26 @@ export class JointManager {
 
   /**
    * Joins `a` to `bBody` at the world-space `pivot`. `axis` (world space) is the hinge, motor or
-   * slider axis. For a spring, `anchorA` is the end on `a` and `pivot` the end on `bBody`;
-   * its rest length is their distance unless `restLengthOverride` is given (used when loading a save).
-   * Returns null at the joint limit or when both sides are the same body.
+   * slider axis. For a spring or rope, `anchorA` is the end on `a` and `pivot` the end on `bBody`;
+   * its (rest) length is their distance unless `restLengthOverride` is given (used when loading a save).
+   * Returns null at the joint limit, when both sides are the same body, or when a new rope would
+   * have to be longer than CONFIG.rope.maxLength: a shorter one would yank its ends together.
    */
   create(kind: JointKind, a: SandboxObject, bBody: PhysicsBody, b: SandboxObject | null, pivot: Vector3, axis: Vector3, anchorA: Vector3 = pivot, restLengthOverride?: number): Joint | null {
     if (this.atLimit || a.body === bBody) return null;
     const n = axis.lengthSquared() > 1e-6 ? axis.normalizeToNew() : Vector3.Up();
     const perp = perpendicular(n);
-    const pointA = kind === "spring" ? anchorA : pivot;
+    const pointA = hasTwoEnds(kind) ? anchorA : pivot;
+    const span = Vector3.Distance(pointA, pivot);
+    if (kind === "rope" && restLengthOverride === undefined && span > CONFIG.rope.maxLength) return null;
     const localPivotA = toLocalPoint(a.body, pointA);
     const localPivotB = toLocalPoint(bBody, pivot);
 
     let limits: Array<{ axis: PhysicsConstraintAxis; minLimit?: number; maxLimit?: number; stiffness?: number; damping?: number }>;
     let spring: Joint["spring"] = null;
+    let ropeLength: number | null = null;
     if (kind === "spring") {
-      const restLength = Math.max(0.05, restLengthOverride ?? Vector3.Distance(pointA, pivot));
+      const restLength = Math.max(0.05, restLengthOverride ?? span);
       // Tuned to the lighter side: natural frequency and damping ratio from config.
       const mass = b ? Math.min(a.props.mass, b.props.mass) : a.props.mass;
       const omega = 2 * Math.PI * CONFIG.joints.springFrequency;
@@ -122,6 +138,9 @@ export class JointManager {
       const damping = 2 * CONFIG.joints.springDampingRatio * Math.sqrt(stiffness * mass) * CONFIG.joints.springDampingScale;
       spring = { restLength, stiffness, damping };
       limits = [{ axis: PhysicsConstraintAxis.LINEAR_DISTANCE, minLimit: restLength, maxLimit: restLength, stiffness, damping }];
+    } else if (kind === "rope") {
+      ropeLength = clampRope(restLengthOverride ?? span);
+      limits = [{ axis: PhysicsConstraintAxis.LINEAR_DISTANCE, minLimit: 0, maxLimit: ropeLength }];
     } else if (kind === "slider") {
       const travel = CONFIG.joints.sliderTravel;
       limits = [
@@ -146,8 +165,8 @@ export class JointManager {
         axisB: toLocalDir(bBody, n),
         perpAxisA: toLocalDir(a.body, perp),
         perpAxisB: toLocalDir(bBody, perp),
-        // Springs leave their bodies free to collide; rigid joints would fight their own contact.
-        collision: kind === "spring",
+        // Springs and ropes leave their bodies free to collide; rigid joints would fight their own contact.
+        collision: hasTwoEnds(kind),
       },
       limits,
       this.scene,
@@ -164,6 +183,7 @@ export class JointManager {
       localPivotA,
       localPivotB,
       spring,
+      ropeLength,
       localAxisA: toLocalDir(a.body, n),
       motorSpeed: 0,
       breakSpeed: kind === "weld" ? bondStrength(a, b) : null,
@@ -186,7 +206,21 @@ export class JointManager {
     joint.a.body.applyImpulse(Vector3.ZeroReadOnly as Vector3, joint.a.mesh.position); // wake
   }
 
-  /** World position of the joint's end on body B (differs from the pivot on A only for springs). */
+  /**
+   * Lets a rope out or takes it in; the length is clamped to CONFIG.rope. The limit is rigid, so
+   * shorten a taut rope a little per step rather than all at once. Does not raise onChange:
+   * winches call this every step and the set of joints stays the same.
+   */
+  setRopeLength(joint: Joint, metres: number): void {
+    if (joint.kind !== "rope" || !Number.isFinite(metres)) return;
+    joint.ropeLength = clampRope(metres);
+    joint.constraint.setAxisMaxLimit(PhysicsConstraintAxis.LINEAR_DISTANCE, joint.ropeLength);
+    for (const body of [joint.a.body, joint.bBody]) {
+      if (body.getMotionType() === PhysicsMotionType.DYNAMIC) body.applyImpulse(Vector3.ZeroReadOnly as Vector3, body.transformNode.position); // wake
+    }
+  }
+
+  /** World position of the joint's end on body B (differs from the pivot on A only for springs and ropes). */
   pivotWorldB(joint: Joint, out: Vector3): Vector3 {
     return joint.localPivotB.rotateByQuaternionToRef(bodyRotation(joint.bBody), out).addInPlace(joint.bBody.transformNode.position);
   }
@@ -206,7 +240,18 @@ export class JointManager {
 
   /** Removes every joint touching the object. Returns how many were removed. */
   removeFor(obj: SandboxObject): number {
-    const mine = this.jointsOf(obj);
+    return this.removeAll(this.jointsOf(obj));
+  }
+
+  /**
+   * Removes every joint attached to a body that is not a sandbox object, such as a vehicle's.
+   * Call it before disposing the body. Returns how many were removed.
+   */
+  removeForBody(body: PhysicsBody): number {
+    return this.removeAll(this.joints.filter((j) => j.a.body === body || j.bBody === body));
+  }
+
+  private removeAll(mine: readonly Joint[]): number {
     for (const j of mine) {
       this.joints.splice(this.joints.indexOf(j), 1);
       j.constraint.dispose();
@@ -215,7 +260,7 @@ export class JointManager {
     return mine.length;
   }
 
-  /** Recreates every joint touching `obj` at the same place, after the object's body was replaced. */
+  /** Recreates every joint touching `obj` at the same place, after the object's body was replaced. They keep their ids, so whatever remembers a joint still finds it. */
   private rebuildFor(obj: SandboxObject): void {
     for (const old of this.jointsOf(obj)) {
       const rot = bodyRotation(old.a.body);
@@ -225,8 +270,9 @@ export class JointManager {
       old.constraint.dispose();
       const bBody = old.b ? old.b.body : old.bBody;
       // The rebuilt side keeps its transform, so B's stored local pivot still maps to the right world point.
-      const pivot = old.kind === "spring" ? old.localPivotB.rotateByQuaternionToRef(bodyRotation(bBody), new Vector3()).addInPlace(bBody.transformNode.position) : anchorA;
-      const fresh = this.create(old.kind, old.a, bBody, old.b, pivot, axis, anchorA, old.spring?.restLength);
+      const pivot = hasTwoEnds(old.kind) ? old.localPivotB.rotateByQuaternionToRef(bodyRotation(bBody), new Vector3()).addInPlace(bBody.transformNode.position) : anchorA;
+      const fresh = this.create(old.kind, old.a, bBody, old.b, pivot, axis, anchorA, old.spring?.restLength ?? old.ropeLength ?? undefined);
+      if (fresh) fresh.id = old.id;
       if (fresh && old.kind === "motor") this.setMotorSpeed(fresh, old.motorSpeed);
     }
     this.changed();
